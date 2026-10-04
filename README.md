@@ -881,6 +881,8 @@ the command prints json handles: `pane`, `socket`, `pid`, and `window`. retain t
 
 bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it uses that pane directly as `-t` in a single `tmux split-window -d -v -l 2` invocation which also starts the renderer command, then verifies the new pane belongs to the same window. it sets `gradient-granular`, cycling tint, `%p %{percent}`, and one `%{phases}` detail row. with `--clear-border-format` it also empties only its own pane's border format string with `tmux set-option -p -t <pane> pane-border-format ""`; by default the border is left alone.
 
+if the parent pane is missing, the agent may have inherited stale tmux variables after a pane closed or the server restarted. tmux can return an empty window id with exit zero; older binaries report `tmux returned an invalid parent window id ""`. refresh both `TMUX` and `TMUX_PANE` from the intended live pane in the agent/tool host's environment before retrying. do not substitute an arbitrary active pane. the [skill's recovery instructions](skills/progress-bar-3000/SKILL.md#stale-tmux-environment) include read-only diagnostic commands.
+
 it sends `@set-phases` first, initializes total/value/phase, registers cleanup, and verifies the initial two-row frame before returning success. failed startup rolls back owned resources. completion is acknowledged before the hook removes the socket directory and pane. if later task work fails below 100%, the caller must remove the saved owned pane and directory explicitly; do not fake completion to clean up. the [agent skill](skills/progress-bar-3000/SKILL.md) provides the complete workflow and honest milestone rules.
 
 ## claude code plugin

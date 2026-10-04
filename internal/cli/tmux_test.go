@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -27,6 +28,34 @@ func TestTmuxStartMissingEnvironment(t *testing.T) {
 	err := cmd.Execute()
 	if err == nil || !strings.Contains(err.Error(), "tmux-start requires TMUX and TMUX_PANE") {
 		t.Fatalf("got %v, want missing tmux environment error", err)
+	}
+}
+
+func TestTmuxStartStalePaneEnvironment(t *testing.T) {
+	for _, reply := range []string{"", "\n", " \t\n"} {
+		t.Run(fmt.Sprintf("reply_%q", reply), func(t *testing.T) {
+			f := newFakeTmux(t)
+			deps := f.dependencies()
+			deps.run = func(ctx context.Context, args ...string) (string, error) {
+				f.commands = append(f.commands, args)
+				return reply, nil // tmux succeeds with empty output for a missing pane.
+			}
+			cmd := newTmuxStartCommandWith(deps)
+			cmd.SetArgs([]string{"--phases", "inspect,verify"})
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatal("expected stale pane error")
+			}
+			for _, hint := range []string{"TMUX_PANE=%11", "not found", "stale", "TMUX", "intended live tmux pane"} {
+				if !strings.Contains(err.Error(), hint) {
+					t.Errorf("error %q lacks recovery hint %q", err, hint)
+				}
+			}
+			want := [][]string{{"display-message", "-p", "-t", "%11", "#{window_id}"}}
+			if !reflect.DeepEqual(f.commands, want) {
+				t.Fatalf("stale context must stop before any pane mutation: %#v", f.commands)
+			}
+		})
 	}
 }
 

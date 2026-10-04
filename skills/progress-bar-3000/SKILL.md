@@ -7,6 +7,8 @@ description: use for multi-step or long-running agent tasks with known milestone
 
 a terminal progress renderer. report completed work; it draws the bar. use socket mode for fallible agent workflows: stdin eof can mark an incomplete producer run as complete.
 
+the separate `claude-code-mod/` progress tool replaces this workflow only in claude code. codex and other agents continue using this skill and the binary directly; they do not require the mod tool.
+
 ## one-call start, one-line updates
 
 these helpers require v0.4.0 or newer. in a checkout, run `make build` once if needed and use the absolute path to its `progress-bar-3000` binary. for a source-based plugin install, use `$CLAUDE_PLUGIN_ROOT/progress-bar-3000` after `make -C "$CLAUDE_PLUGIN_ROOT" build`. release installations can use the v0.4.0 or newer binary on `PATH`; `--on-start`, `tmux-start --clear-border-format` and comma-separated animations need v0.5.0. substitute that binary path for `progress-bar-3000` in every example; no `--help` probing is needed.
@@ -88,6 +90,21 @@ tmux set-option -p -t "$PB_PANE" pane-border-format ""
 ```
 
 missing tmux context, failed window lookup, startup errors or a missing initial frame fail nonzero. if a split reply is lost, rollback identifies the owned pane by its exact startup command and unique socket path in the original window. no `send-keys` step is needed. if a sandbox denies tmux or socket access, use a narrowly scoped escalation; do not infer success from empty output or retry unchanged commands repeatedly.
+
+### stale tmux environment
+
+an agent, persistent tool daemon, or saved shell snapshot can retain `TMUX` and `TMUX_PANE` after a pane closes or the tmux server restarts. the tool execution environment can differ from the user's live pane. tmux can return exit zero with an empty window id for a missing pane. older binaries report `tmux returned an invalid parent window id ""`; newer binaries identify the missing parent pane and suggest refreshing the environment. this is not evidence that the claude code mod replaced the codex skill.
+
+inspect the inherited context and the live server without creating panes:
+
+```sh
+printf 'TMUX=%s\nTMUX_PANE=%s\n' "$TMUX" "$TMUX_PANE"
+tmux display-message -p 'server_pid=#{pid} socket=#{socket_path}'
+tmux display-message -p -t "$TMUX_PANE" '#{pane_id}|#{window_id}'
+tmux list-panes -a -F '#{pane_id} #{window_id} #{pane_pid}'
+```
+
+if the inherited pane is absent, stop retrying. use the user's already-confirmed intended pane when available; otherwise obtain fresh `TMUX` and `TMUX_PANE` values there using the same `printf` command. refresh both in the environment used for `tmux-start`, or relaunch the agent/tool host with that fresh context. changing a separate shell's variables will not update an already-running daemon or a saved snapshot. never guess a replacement pane, use the currently active pane as a fallback, or kill unrelated agent processes. if the intended pane cannot be established, report the unavailable progress display and continue the task without it.
 
 ## event recipes
 

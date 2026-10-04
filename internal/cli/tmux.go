@@ -132,6 +132,12 @@ func startTmux(
 		return fmt.Errorf("resolve tmux parent window: %w", err)
 	}
 	window = strings.TrimSpace(window)
+	// display-message can succeed with an empty format when the target is gone.
+	if window == "" {
+		return fmt.Errorf("tmux parent pane from TMUX_PANE=%s was not found on the selected server; "+
+			"the tmux environment may be stale; refresh TMUX and TMUX_PANE from the intended live tmux pane "+
+			"before retrying", ownPane)
+	}
 	if !validTmuxID(window, '@') {
 		return fmt.Errorf("tmux returned an invalid parent window id %q", window)
 	}
