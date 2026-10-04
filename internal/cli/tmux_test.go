@@ -31,13 +31,102 @@ func TestTmuxStartMissingEnvironment(t *testing.T) {
 	}
 }
 
+func TestTmuxStartRejectsStaleServerEvenWhenPaneExists(t *testing.T) {
+	f := newFakeTmux(t)
+	deps := f.dependencies()
+	getenv := deps.getenv
+	deps.getenv = func(key string) string {
+		if key == "TMUX" {
+			return "/tmp/test-server,123,5"
+		}
+		return getenv(key)
+	}
+	run := deps.run
+	deps.run = func(ctx context.Context, args ...string) (string, error) {
+		if slices.Contains(args, "#{pid}") {
+			return "456\n", nil
+		}
+		return run(ctx, args...)
+	}
+	cmd := newTmuxStartCommandWith(deps)
+	cmd.SetOut(io.Discard)
+	cmd.SetArgs([]string{"--phases", "inspect,verify"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "stale TMUX") {
+		t.Fatalf("got %v, want stale server rejection even with a valid pane", err)
+	}
+	if f.command("split-window") != nil {
+		t.Fatal("created a pane on a replacement server")
+	}
+}
+
+func TestTmuxStartPinsEveryCommandToEnvironmentSocket(t *testing.T) {
+	f := newFakeTmux(t)
+	deps := f.dependencies()
+	getenv := deps.getenv
+	const socket = "/tmp/nondefault,server's socket"
+	deps.getenv = func(key string) string {
+		if key == "TMUX" {
+			return socket + ",123,5"
+		}
+		return getenv(key)
+	}
+	run := deps.run
+	deps.run = func(ctx context.Context, args ...string) (string, error) {
+		if len(args) < 3 || args[0] != "-S" || args[1] != socket {
+			t.Fatalf("tmux command is not pinned to the environment socket: %#v", args)
+		}
+		if slices.Contains(args, "#{pid}") {
+			return "123\n", nil
+		}
+		return run(ctx, args[2:]...)
+	}
+	cmd := newTmuxStartCommandWith(deps)
+	cmd.SetOut(io.Discard)
+	cmd.SetArgs([]string{"--phases", "inspect,verify"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.events[len(f.events)-1], "tmux -S "+shellQuote(socket)+" kill-pane") {
+		t.Fatalf("completion hook did not retain server socket: %s", f.events[len(f.events)-1])
+	}
+}
+
+func TestTmuxStartRejectsMalformedServerContext(t *testing.T) {
+	for _, value := range []string{"garbage", "/tmp/test", ",123,5", "relative,123,5", "/tmp/test,no,5", "/tmp/test,0,5", "/tmp/test,123,no"} {
+		t.Run(value, func(t *testing.T) {
+			f := newFakeTmux(t)
+			deps := f.dependencies()
+			getenv := deps.getenv
+			deps.getenv = func(key string) string {
+				if key == "TMUX" {
+					return value
+				}
+				return getenv(key)
+			}
+			cmd := newTmuxStartCommandWith(deps)
+			cmd.SetOut(io.Discard)
+			cmd.SetArgs([]string{"--phases", "inspect,verify"})
+			if err := cmd.Execute(); err == nil {
+				t.Fatal("accepted malformed TMUX")
+			}
+			if len(f.commands) != 0 {
+				t.Fatalf("called tmux with invalid server context: %#v", f.commands)
+			}
+		})
+	}
+}
+
 func TestTmuxStartStalePaneEnvironment(t *testing.T) {
 	for _, reply := range []string{"", "\n", " \t\n"} {
 		t.Run(fmt.Sprintf("reply_%q", reply), func(t *testing.T) {
 			f := newFakeTmux(t)
 			deps := f.dependencies()
 			deps.run = func(ctx context.Context, args ...string) (string, error) {
-				f.commands = append(f.commands, args)
+				if slices.Contains(args, "#{pid}") {
+					return "123", nil
+				}
+				f.commands = append(f.commands, args[2:])
 				return reply, nil // tmux succeeds with empty output for a missing pane.
 			}
 			cmd := newTmuxStartCommandWith(deps)
@@ -230,7 +319,7 @@ func (f *fakeTmux) dependencies() tmuxDependencies {
 			if key == "TMUX_PANE" {
 				return "%11"
 			}
-			return "/tmp/tmux/session"
+			return "/tmp/tmux/session,123,5"
 		},
 		executable: func() (string, error) { return "/opt/test bin/pb", nil },
 		send: func(ctx context.Context, path string, lines []string) error {
@@ -241,6 +330,12 @@ func (f *fakeTmux) dependencies() tmuxDependencies {
 			return nil
 		},
 		run: func(ctx context.Context, args ...string) (string, error) {
+			if args[0] == "-S" {
+				args = args[2:]
+			}
+			if slices.Contains(args, "#{pid}") {
+				return "123", nil
+			}
 			f.commands = append(f.commands, append([]string(nil), args...))
 			switch args[0] {
 			case "display-message":
@@ -290,6 +385,9 @@ func TestTmuxStartRecoversPaneWhenSplitReplyIsLost(t *testing.T) {
 			defer cancel()
 			renderer := ""
 			deps.run = func(ctx context.Context, args ...string) (string, error) {
+				if args[0] == "-S" {
+					args = args[2:]
+				}
 				if args[0] == "list-panes" {
 					f.commands = append(f.commands, args)
 					if ctx.Err() != nil {

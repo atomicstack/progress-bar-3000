@@ -127,6 +127,24 @@ func startTmux(
 	if !validTmuxID(ownPane, '%') {
 		return fmt.Errorf("TMUX_PANE must be an exact pane id such as %%42")
 	}
+	socket, serverPID, err := parseTmuxEnvironment(deps.getenv("TMUX"))
+	if err != nil {
+		return err
+	}
+	// Pin every lookup, mutation, and rollback to the inherited server socket.
+	run := deps.run
+	deps.run = func(ctx context.Context, args ...string) (string, error) {
+		return run(ctx, append([]string{"-S", socket}, args...)...)
+	}
+	actualPID, err := deps.run(ctx, "display-message", "-p", "#{pid}")
+	if err != nil {
+		return fmt.Errorf("verify tmux server at %q: %w", socket, err)
+	}
+	if strings.TrimSpace(actualPID) != serverPID {
+		return fmt.Errorf("stale TMUX: socket %q belongs to server %q, expected %s; "+
+			"obtain TMUX and TMUX_PANE together from the intended live terminal; do not substitute a server",
+			socket, strings.TrimSpace(actualPID), serverPID)
+	}
 	window, err := deps.run(ctx, "display-message", "-p", "-t", ownPane, "#{window_id}")
 	if err != nil {
 		return fmt.Errorf("resolve tmux parent window: %w", err)
@@ -224,7 +242,7 @@ func startTmux(
 	}
 	if options.autoClose {
 		hook := "rm -f -- " + shellQuote(handles.Socket) + "; rmdir -- " + shellQuote(directory) +
-			"; tmux kill-pane -t " + shellQuote(handles.Pane)
+			"; tmux -S " + shellQuote(socket) + " kill-pane -t " + shellQuote(handles.Pane)
 		events = append(events, "@on-complete "+hook)
 	}
 	if err := deps.send(ctx, handles.Socket, events); err != nil {
@@ -333,6 +351,25 @@ func runTmux(ctx context.Context, args ...string) (string, error) {
 		}
 	}
 	return string(output), err
+}
+
+func parseTmuxEnvironment(value string) (socket, pid string, err error) {
+	// Split from the right: a unix socket path may itself contain commas.
+	last := strings.LastIndexByte(value, ',')
+	if last < 0 {
+		return "", "", fmt.Errorf("invalid TMUX: expected absolute socket path,server pid,session id; refusing default server")
+	}
+	before, session := value[:last], value[last+1:]
+	last = strings.LastIndexByte(before, ',')
+	if last >= 0 {
+		socket, pid = before[:last], before[last+1:]
+	}
+	pidNumber, pidErr := strconv.Atoi(pid)
+	if !filepath.IsAbs(socket) || strings.ContainsAny(socket, "\x00\r\n") ||
+		!validTmuxID("%"+pid, '%') || pidErr != nil || pidNumber <= 0 || !validTmuxID("$"+session, '$') {
+		return "", "", fmt.Errorf("invalid TMUX: expected absolute socket path,server pid,session id; refusing default server")
+	}
+	return socket, pid, nil
 }
 
 func validTmuxID(value string, prefix byte) bool {

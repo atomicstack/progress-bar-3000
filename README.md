@@ -230,24 +230,24 @@ run a command when the actual value reaches or exceeds a positive total:
 you can set, replace, or clear the hook at runtime through either input transport:
 
 ```text
-@on-complete tmux kill-pane -t %42
+@on-complete tmux -S /path/to/verified/tmux.sock kill-pane -t %42
 @on-complete
 ```
 
 ```json
-{"type":"on_complete","command":"tmux kill-pane -t %42"}
+{"type":"on_complete","command":"tmux -S /path/to/verified/tmux.sock kill-pane -t %42"}
 ```
 
-use the pane id returned by your own `tmux split-window -P -F '#{pane_id}'`, never a hardcoded example id or the currently active pane. after creating and initializing the renderer, register its cleanup through the socket:
+the socket and pane id above are placeholders, not defaults. prefer `tmux-start`, which registers cleanup against its captured socket and pane automatically. for manual setups, use the pane id returned by your own `tmux -S "$tmux_socket" split-window -P -F '#{pane_id}'`, never a hardcoded example id or the currently active pane. after creating and initializing the renderer, register its cleanup through the socket. the single-quoted hook below expands the renderer's own inherited tmux variables when it runs:
 
 ```sh
-# pane is the exact id captured when you created the progress pane.
-./progress-bar-3000 send --socket-path "$sock" "@on-complete tmux kill-pane -t $pane"
+# this hook runs in the progress renderer, using its verified tmux context.
+./progress-bar-3000 send --socket-path "$sock" '@on-complete tmux -S "${TMUX%,*,*}" kill-pane -t "$TMUX_PANE"'
 # after all work and verification succeed:
 ./progress-bar-3000 send --socket-path "$sock" "@value $total"
 ```
 
-the pane closes automatically. the [agent skill](skills/progress-bar-3000/SKILL.md#running-inside-tmux) contains the complete setup. the caller remains responsible for other resources and any socket files left behind by abruptly killing a pane. put any cleanup commands before `tmux kill-pane` in a combined hook, since removing the pane can terminate its processes.
+the pane closes automatically. the [agent skill](skills/progress-bar-3000/SKILL.md#running-inside-tmux) contains the complete setup. the caller remains responsible for other resources and any socket files left behind by abruptly killing a pane. put any cleanup commands before `tmux -S "$tmux_socket" kill-pane` in a combined hook, since removing the pane can terminate its processes.
 
 - a hook fires once per run. repeated 100% updates, overshooting, going backwards, and replacing a hook after it fires do not run it again.
 - `@reset`, `@set-phases`, and json `reset` preserve the current hook and re-arm it. an empty or whitespace-only command disables it.
@@ -262,9 +262,9 @@ the pane closes automatically. the [agent skill](skills/progress-bar-3000/SKILL.
 `--on-start COMMAND` runs a shell command once when the renderer starts, after its input source (including a `--socket-path` listener) is ready. it is only available as a flag: there is no control or json equivalent. a renderer started in a tmux pane inherits that pane's `TMUX_PANE`, so the hook can target its own pane, e.g. to empty its border format string:
 
 ```sh
-tmux split-window -d -l 2 -t "$TMUX_PANE" -P -F '#{pane_id}' \
+tmux -S "${TMUX%,*,*}" split-window -d -l 2 -t "$TMUX_PANE" -P -F '#{pane_id}' \
     "exec ./progress-bar-3000 --socket-path $sock --total 3 \
-        --on-start 'tmux set-option -p -t \"\$TMUX_PANE\" pane-border-format \"\"'"
+        --on-start 'tmux -S \"\${TMUX%,*,*}\" set-option -p -t \"\$TMUX_PANE\" pane-border-format \"\"'"
 ```
 
 the startup hook shares the serial hook queue, so it always finishes before any completion hook starts. it follows the same execution rules as completion hooks: `/bin/sh -c`, no stdin, output to stderr, and a failure makes the eventual exit nonzero without stopping the renderer.
@@ -879,7 +879,7 @@ the command prints json handles: `pane`, `socket`, `pid`, and `window`. retain t
 | `--output FORMAT` | `json` | `json` or `shell` |
 | `--timeout DURATION` | `10s` | maximum startup time |
 
-bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it uses that pane directly as `-t` in a single `tmux split-window -d -v -l 2` invocation which also starts the renderer command, then verifies the new pane belongs to the same window. it sets `gradient-granular`, cycling tint, `%p %{percent}`, and one `%{phases}` detail row. with `--clear-border-format` it also empties only its own pane's border format string with `tmux set-option -p -t <pane> pane-border-format ""`; by default the border is left alone.
+bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it validates the inherited server pid and pins all tmux operations and the completion hook to the socket from `TMUX` with `-S`; malformed context or a replacement server fails before splitting. pane ids are server-local, so a pane id alone must never be used to reconstruct the server context. it uses that pane directly as `-t` in a single `tmux -S <verified-server-socket> split-window -d -v -l 2` invocation which also starts the renderer command, then verifies the new pane belongs to the same window. it sets `gradient-granular`, cycling tint, `%p %{percent}`, and one `%{phases}` detail row. with `--clear-border-format` it also empties only its own pane's border format string with `tmux -S <verified-server-socket> set-option -p -t <pane> pane-border-format ""`; by default the border is left alone.
 
 if the parent pane is missing, the agent may have inherited stale tmux variables after a pane closed or the server restarted. tmux can return an empty window id with exit zero; older binaries report `tmux returned an invalid parent window id ""`. refresh both `TMUX` and `TMUX_PANE` from the intended live pane in the agent/tool host's environment before retrying. do not substitute an arbitrary active pane. the [skill's recovery instructions](skills/progress-bar-3000/SKILL.md#stale-tmux-environment) include read-only diagnostic commands.
 

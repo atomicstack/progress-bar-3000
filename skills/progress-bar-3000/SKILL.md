@@ -74,19 +74,19 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 
 ## running inside tmux
 
-`tmux-start` requires both `TMUX` and the agent's own `TMUX_PANE`. it resolves that pane's window, then uses **the pane itself as the target**. tmux accepts a pane for `-t`: one split invocation both sizes the child and starts its shell command. it does not depend on whichever window the user is currently viewing.
+`tmux-start` requires both `TMUX` and the agent's own `TMUX_PANE`. it parses the socket and server pid from `TMUX`, passes that exact socket with `tmux -S` for every operation (including rollback and completion), and refuses malformed context or a live server pid that differs from the inherited pid. it resolves that pane's window, then uses **the pane itself as the target**. tmux accepts a pane for `-t`: one split invocation both sizes the child and starts its shell command. it does not depend on whichever window the user is currently viewing.
 
-the underlying form is:
+the underlying form uses `tmux_socket` parsed from the verified `TMUX` value below:
 
 ```sh
-tmux split-window -d -v -l 2 -t "$TMUX_PANE" -P \
+tmux -S "$tmux_socket" split-window -d -v -l 2 -t "$TMUX_PANE" -P \
   -F '#{pane_id}\t#{pane_pid}\t#{window_id}' 'exec /absolute/path/to/progress-bar-3000 ...'
 ```
 
 this illustrates the mechanism; use `tmux-start` for the complete runnable bootstrap. it shell-quotes the executable/arguments, verifies the returned window matches, and retains the exact pane id and pid. with `--clear-border-format` it also empties only the new pane's border format string using the correct argument order:
 
 ```sh
-tmux set-option -p -t "$PB_PANE" pane-border-format ""
+tmux -S "$tmux_socket" set-option -p -t "$PB_PANE" pane-border-format ""
 ```
 
 missing tmux context, failed window lookup, startup errors or a missing initial frame fail nonzero. if a split reply is lost, rollback identifies the owned pane by its exact startup command and unique socket path in the original window. no `send-keys` step is needed. if a sandbox denies tmux or socket access, use a narrowly scoped escalation; do not infer success from empty output or retry unchanged commands repeatedly.
@@ -99,12 +99,16 @@ inspect the inherited context and the live server without creating panes:
 
 ```sh
 printf 'TMUX=%s\nTMUX_PANE=%s\n' "$TMUX" "$TMUX_PANE"
-tmux display-message -p 'server_pid=#{pid} socket=#{socket_path}'
-tmux display-message -p -t "$TMUX_PANE" '#{pane_id}|#{window_id}'
-tmux list-panes -a -F '#{pane_id} #{window_id} #{pane_pid}'
+# remove the final session id and server pid; socket paths can contain commas.
+tmux_context=${TMUX%,*}
+tmux_socket=${tmux_context%,*}
+tmux -S "$tmux_socket" display-message -p 'server_pid=#{pid} socket=#{socket_path}'
+tmux -S "$tmux_socket" display-message -p -t "$TMUX_PANE" '#{pane_id}|#{window_id}'
 ```
 
-if the inherited pane is absent, stop retrying. use the user's already-confirmed intended pane when available; otherwise obtain fresh `TMUX` and `TMUX_PANE` values there using the same `printf` command. refresh both in the environment used for `tmux-start`, or relaunch the agent/tool host with that fresh context. changing a separate shell's variables will not update an already-running daemon or a saved snapshot. never guess a replacement pane, use the currently active pane as a fallback, or kill unrelated agent processes. if the intended pane cannot be established, report the unavailable progress display and continue the task without it.
+treat `TMUX` and `TMUX_PANE` as one terminal identity. pane ids are only unique within a server: `%70` on one socket is unrelated to `%70` on another. never assume the default socket, scan servers and select a matching pane id, or substitute the current active pane. the existence of a pane, a matching working directory, and successful rendering do not establish that it belongs to this conversation.
+
+if the server pid differs, the inherited pane is absent, or the user reports a different context, stop before any split or cleanup. obtain both values together from the actual calling terminal (or a verified live caller environment). a user-supplied pane id alone does not authorize retaining an unverified socket. do not rewrite shell snapshots or invent a new `TMUX` tuple to make a failed check pass. pass the verified pair explicitly to the command or relaunch the tool host with that context. changing a separate shell's variables will not update an already-running daemon or a saved snapshot. never guess a replacement pane, use the currently active pane as a fallback, or kill unrelated agent processes. if the intended pane cannot be established, report the unavailable progress display and continue the task without it.
 
 ## event recipes
 
@@ -170,17 +174,13 @@ rendering order is fixed: cycle, interference, pulse, shimmer, edge glow, milest
 
 ## completion and cleanup
 
-bootstrap's default hook removes its socket file, removes its private directory, then invokes `tmux kill-pane -t` with the exact returned pane id. with `--auto-close=false`, cleanup is the caller's responsibility. if you replace the hook to add other cleanup, retain these actions and put pane removal last: removing the pane may terminate its subprocesses.
+bootstrap's default hook removes its socket file, removes its private directory, then invokes `tmux -S <verified-server-socket> kill-pane -t` with the exact returned pane id. with `--auto-close=false`, cleanup is the caller's responsibility. if you replace the hook to add other cleanup, retain these actions and put pane removal last: removing the pane may terminate its subprocesses.
 
-```sh
-progress-bar-3000 send --socket-path "$sock" "@on-complete tmux kill-pane -t $pane"
-```
-
-this manual example only closes the pane; the caller still owns directory cleanup. `--on-complete 'command'` configures the same hook at renderer startup. json uses `{"type":"on_complete","command":"..."}`.
+retain the verified server socket alongside the returned pane handles for every manual cleanup or verification command; use `tmux -S "$tmux_socket" ...`. prefer the generated hook, which quotes and pins the exact socket. `--on-complete 'command'` configures a hook at renderer startup; json uses `{"type":"on_complete","command":"..."}`.
 
 hooks fire once when the actual value is at least a positive effective total, independent of rounding and animation. setting a hook after completion fires it immediately if none has fired. resets, including `@set-phases`, retain and re-arm the hook. replacing an already-fired hook does not re-arm it. a batch containing completion, reset and completion can queue multiple invocations; hooks start in event order after acknowledgement.
 
-`--on-start 'command'` runs once when the renderer starts, after its socket is listening, and always finishes before any completion hook. it is flag-only. in a tmux pane the renderer inherits that pane's `TMUX_PANE`, so a manual split can style its own pane, e.g. `--on-start 'tmux set-option -p -t "$TMUX_PANE" pane-border-format ""'`. `tmux-start --clear-border-format` does the same for bootstrapped panes.
+`--on-start 'command'` runs once when the renderer starts, after its socket is listening, and always finishes before any completion hook. it is flag-only. in a tmux pane the renderer inherits that pane's `TMUX_PANE`, so a manual split can style its own pane, e.g. `--on-start 'tmux -S "${TMUX%,*,*}" set-option -p -t "$TMUX_PANE" pane-border-format ""'`. `tmux-start --clear-border-format` does the same for bootstrapped panes.
 
 commands run serially through `/bin/sh -c`, inherit environment/cwd, receive no stdin, and write output to stderr. normal shutdown waits for hooks and reports failures nonzero; there is no hook timeout, so keep cleanup finite. labels and format tokens are not interpolated into commands. allow only trusted socket producers, because they can register shell commands.
 
