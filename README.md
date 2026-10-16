@@ -14,26 +14,26 @@ a terminal progress renderer for shell scripts and agents. send events over stdi
 
 download a pre-built binary from [github releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). go and make are only needed when building from source. run it in a terminal on macos or linux; stdout must be a tty. a truecolour terminal gives the best results.
 
-| platform | v0.6.1 download |
+| platform | v0.6.2 download |
 |---|---|
-| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.1/progress-bar-3000_0.6.1_darwin_arm64.tar.gz) |
-| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.1/progress-bar-3000_0.6.1_darwin_amd64.tar.gz) |
-| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.1/progress-bar-3000_0.6.1_linux_amd64.tar.gz) |
-| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.1/progress-bar-3000_0.6.1_linux_arm64.tar.gz) |
+| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.2/progress-bar-3000_0.6.2_darwin_arm64.tar.gz) |
+| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.2/progress-bar-3000_0.6.2_darwin_amd64.tar.gz) |
+| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.2/progress-bar-3000_0.6.2_linux_amd64.tar.gz) |
+| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.2/progress-bar-3000_0.6.2_linux_arm64.tar.gz) |
 
 extract the matching archive. for example, on an apple silicon mac:
 
 ```sh
 mkdir -p progress-bar-3000
-tar -xzf progress-bar-3000_0.6.1_darwin_arm64.tar.gz -C progress-bar-3000
+tar -xzf progress-bar-3000_0.6.2_darwin_arm64.tar.gz -C progress-bar-3000
 cd progress-bar-3000
 ./progress-bar-3000 --help
 ```
 
-each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.1/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
+each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.2/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
 
 ```sh
-archive=progress-bar-3000_0.6.1_darwin_arm64.tar.gz
+archive=progress-bar-3000_0.6.2_darwin_arm64.tar.gz
 awk -v archive="$archive" '$2 == archive' checksums.txt | shasum -a 256 -c -
 ```
 
@@ -63,6 +63,7 @@ make build
 
 ## recent changes
 
+- **v0.6.2:** the claude code mod's `progress` tool now answers a call without an `events` array with an example of the expected shape and the keys it received, so an agent that skipped the schema can correct itself in one step.
 - **v0.6.1:** tmux startup validates the inherited server context and explicitly pins every operation and completion cleanup to its socket; stale or malformed context fails before splitting. clearer missing-pane errors and corrected agent guidance keep codex on the skill and prohibit guessing a server from a pane id.
 
 - **v0.6.0:** a [claude code mod](claude-code-mod/README.md) that gives claude code one `progress` tool in place of the skill. the mod starts the tmux pane, sends each batch of events and closes the pane itself, and claude code draws nothing, so typing stays responsive. the skill is unchanged for codex and other agents.
