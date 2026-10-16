@@ -327,9 +327,14 @@ export const register: Register = (on, options) => {
   })
 
   on('tool.call', { tool: 'mcp__progress-bar-3000__progress' }, async ($, e) => {
-    const events = (e as unknown as { events?: unknown }).events
+    const input = e as unknown as Record<string, unknown>
+    const events = input.events
     if (!Array.isArray(events) || events.some(line => typeof line !== 'string')) {
-      return { deny: 'events must be an array of strings' }
+      // a caller that never loaded the schema needs the shape, not just the rule.
+      const keys = Object.keys(input).filter(key => key !== 'tool')
+      return {
+        deny: `events must be an array of strings: expected {"events": ["@set-phases a,b", "@phase-name a"]}; got keys: ${keys.join(', ') || 'none'}`,
+      }
     }
     try {
       return { result: await apply($, rt, events as string[]) }

@@ -97,6 +97,14 @@ test('without a running bar, a batch must open with a plan', async ($, on) => {
   expect(world.calls.filter(argv => argv[0] === BIN).length).toBe(0)
 })
 
+test('a call without an events array is told the expected shape and the keys it sent', async ($, on) => {
+  const world = fakeHost(on)
+  const deny = String((await $.tool.call({ tool: TOOL, message: '@set-phases a,b' } as never)).deny)
+  expect(deny).toContain('{"events": [')
+  expect(deny).toContain('got keys: message')
+  expect(world.calls.filter(argv => argv[0] === BIN).length).toBe(0)
+})
+
 test('once the bar completes and its pane closes itself, the next batch opens a new one', async ($, on) => {
   const world = fakeHost(on)
   await $.tool.call({ tool: TOOL, events: ['@set-phases a,b,c'] })
