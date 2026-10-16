@@ -7,12 +7,16 @@ export GOMODCACHE := $(ROOT_DIR)/.gomodcache
 
 GO ?= go
 
+# the tag a build came from, e.g. v0.6.3 or v0.6.2-1-gabc1234-dirty.
+VERSION ?= $(shell git -C $(ROOT_DIR) describe --tags --dirty --always 2>/dev/null)
+LDFLAGS  := -X progress-bar-3000/internal/cli.version=$(VERSION)
+
 .PHONY: all build test vet tidy smoke run clean help
 
 all: build test
 
 build:
-	$(GO) build -o $(BIN_PATH) .
+	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN_PATH) .
 
 test:
 	$(GO) test ./...

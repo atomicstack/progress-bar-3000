@@ -27,6 +27,7 @@ extract the matching archive. for example, on an apple silicon mac:
 mkdir -p progress-bar-3000
 tar -xzf progress-bar-3000_0.6.2_darwin_arm64.tar.gz -C progress-bar-3000
 cd progress-bar-3000
+./progress-bar-3000 --version
 ./progress-bar-3000 --help
 ```
 
@@ -60,6 +61,8 @@ git clone https://github.com/atomicstack/progress-bar-3000.git
 cd progress-bar-3000
 make build
 ```
+
+`make build` stamps the binary with `git describe` output, so `--version` names the tag and commit it came from; override it with `make build VERSION=…`.
 
 ## recent changes
 

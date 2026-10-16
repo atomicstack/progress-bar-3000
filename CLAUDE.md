@@ -12,7 +12,7 @@ The `Makefile` pins `GOCACHE` and `GOMODCACHE` to in-repo directories, so prefer
 
 | make target | command |
 |---|---|
-| `make build` | `go build -o ./progress-bar-3000 .` (binary lands at repo root, not `./dist`) |
+| `make build` | `go build -ldflags "-X …/internal/cli.version=$(VERSION)" -o ./progress-bar-3000 .` (binary lands at repo root, not `./dist`; `VERSION` defaults to `git describe --tags --dirty --always`) |
 | `make test` | `go test ./...` |
 | `make vet` | `go vet ./...` |
 | `make smoke` | builds, then runs `scripts/smoke.sh` (visual end-to-end check; requires a TTY) |

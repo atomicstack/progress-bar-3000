@@ -38,6 +38,7 @@ func NewRootCommand(run func(config.Config) error) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:           "progress-bar-3000",
 		Short:         "Render a terminal progress bar from flags or streamed input.",
+		Version:       currentVersion(),
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -92,6 +93,7 @@ func NewRootCommand(run func(config.Config) error) *cobra.Command {
 	cmd.Flags().Float64Var(&cfg.Lerp, "lerp", cfg.Lerp, "lerp factor")
 	cmd.Flags().StringVar((*string)(&cfg.TintAnimation), "tint-animation", string(cfg.TintAnimation), "comma-separated animations: pulse, shimmer, cycle, interference, edge-glow, milestone-ripple (omit for none)")
 	cmd.Flags().BoolVar(&cfg.ASCII, "ascii", cfg.ASCII, "use ascii characters")
+	cmd.SetVersionTemplate("{{.Name}} {{.Version}}\n")
 	cmd.AddCommand(newSendCommand(), newTmuxStartCommand())
 
 	return cmd

@@ -11,7 +11,7 @@ the separate `claude-code-mod/` progress tool replaces this workflow only in cla
 
 ## one-call start, one-line updates
 
-these helpers require v0.4.0 or newer. in a checkout, run `make build` once if needed and use the absolute path to its `progress-bar-3000` binary. for a source-based plugin install, use `$CLAUDE_PLUGIN_ROOT/progress-bar-3000` after `make -C "$CLAUDE_PLUGIN_ROOT" build`. release installations can use the v0.4.0 or newer binary on `PATH`; `--on-start`, `tmux-start --clear-border-format` and comma-separated animations need v0.5.0. substitute that binary path for `progress-bar-3000` in every example; no `--help` probing is needed.
+these helpers require v0.4.0 or newer. in a checkout, run `make build` once if needed and use the absolute path to its `progress-bar-3000` binary. for a source-based plugin install, use `$CLAUDE_PLUGIN_ROOT/progress-bar-3000` after `make -C "$CLAUDE_PLUGIN_ROOT" build`. release installations can use the v0.4.0 or newer binary on `PATH`; `--on-start`, `tmux-start --clear-border-format` and comma-separated animations need v0.5.0. substitute that binary path for `progress-bar-3000` in every example; no `--help` probing is needed. v0.6.3 and newer print their version with `--version`; an older binary rejects the flag.
 
 inside tmux, start the whole initialized display with one invocation:
 
