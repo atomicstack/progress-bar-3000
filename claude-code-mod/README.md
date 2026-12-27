@@ -51,11 +51,11 @@ default declaration order. choose `name` for alphabetical order or
 resetting a bar restarts its age. send `@move-bar main 0` for manual
 placement or `@sort-bars index` to restore declaration order at runtime.
 
-with a renderer built from this checkout, set `pinMain` to `top` or
+with renderer v0.9.0 or newer, set `pinMain` to `top` or
 `bottom` to keep the opening bar in place while workers sort. leave
 it empty to sort all bars together. send `@pin-top NAME`, `@pin-bottom NAME`
 or `@unpin NAME` to [change pins](../README.md#pinning-bars) while running.
-pins do not affect completion. v0.8.1 lacks pinning support.
+pins do not affect completion.
 
 `binary` is the path to the renderer. leave it empty to use the binary that
 `make build` puts in the checkout above this directory. it needs v0.4.0 or

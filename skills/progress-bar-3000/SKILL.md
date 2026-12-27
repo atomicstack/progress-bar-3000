@@ -5,7 +5,7 @@ description: use for multi-step or long-running agent tasks with known milestone
 
 # progress-bar-3000
 
-a terminal progress renderer. report completed work; it draws the bar. use socket mode for fallible agent workflows: stdin eof can mark an incomplete producer run as complete.
+a terminal progress renderer. report completed work; it draws the bar. use socket mode for fallible agent workflows: stdin EOF ends the display at the last value even when the producer failed.
 
 the separate `claude-code-mod/` progress tool replaces this workflow only in claude code. codex and other agents continue using this skill and the binary directly; they do not require the mod tool.
 
@@ -54,7 +54,7 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 |---|---|---|
 | `tmux-start --bar NAME[=a,b]` | single `main` | repeat for independent named bars |
 | `tmux-start --bar-sort MODE` | `index` | `index` for declaration order, `name` for text order, `newest-first` or `oldest-first` for age |
-| `tmux-start --pin-top NAME` / `--pin-bottom NAME` | none | keep named bars above or below the sorted rows (repeatable, checkout build) |
+| `tmux-start --pin-top NAME` / `--pin-bottom NAME` | none | keep named bars above or below the sorted rows (repeatable, v0.9.0+) |
 | `tmux-start --complete-on NAME` | all bars | select the bar that triggers cleanup |
 | `tmux-start --detail-format TEMPLATE` | `%{phases}` | repeat for additional rows, empty for compact mode |
 | `send --bar NAME` / `send --bar-index N` | unset | select a bar for the entire batch |
@@ -131,7 +131,7 @@ ordering leaves progress, phase plans and completion ownership intact.
 
 ### pinning a run above workers
 
-pinning requires a build from this checkout. omit pin flags and events with v0.8.1.
+use v0.9.0 or newer for pinning.
 
 ```sh
 progress-bar-3000 tmux-start --bar run=prepare,process,review --bar worker-a --bar worker-b --pin-top run --bar-sort newest-first --complete-on run

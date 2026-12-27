@@ -1,48 +1,57 @@
 # progress-bar-3000
 
-a terminal progress renderer for shell scripts and agents. send events over stdin or a unix socket; get a smooth gradient bar, a highlighted phase plan, and live detail rows.
+show progress for one job or a whole set of workers in a terminal or tmux pane. send updates from shell scripts and agents over stdin or a Unix socket.
 
 ![a full-colour progress bar advancing through fetch, build, test, and package](assets/demos/phases.png)
 
-- seven fill styles, custom gradients, ambient colour animations, and optional event effects.
-- plain lines, numeric values, control commands, or json input.
-- phase and sub-phase plans, labels, metadata, rates, and eta through format templates.
-- socket mode for long-running workflows and a bundled agent skill for tmux.
-- startup and completion hooks, e.g. for styling or closing the bar’s tmux pane.
+[quick start](#quick-start) · [try multiple bars](#try-multiple-bars) · [recent changes](#recent-changes) · [full reference](#full-reference)
+
+## features
+
+| feature | what you can do |
+|---|---|
+| [named bars](#named-bars) | give each worker its own value, total, phases, label, metadata, timer, rate and ETA. [add, reset or remove workers](#adding-removing-and-addressing-bars) while running. target updates by name or zero-based display index. |
+| [sorting and pinning](#sorting-and-moving-bars) | sort by declaration order, name, newest first or oldest first. change the order live, move individual bars or [pin bars](#pinning-bars) above or below the sorted workers. |
+| [phases and subphases](#sub-phases) | load text or JSON [phase files](#phase-files) or update plans live. show the active step and its child in a scrolling, highlighted [phase strip](#phase-strip). |
+| [layouts and numbers](#format-templates) | use compact rows or repeat [detail rows](#detail-rows) per bar. show fractional progress, set decimal places and align percentages, values and rates. choose a fixed width or follow terminal resizing. |
+| [appearance](#appearance) | choose from seven fill styles, custom backgrounds, gradients, ASCII and colour modes. combine [six tint animations](#tint-animations), adjust smoothing and frame rate, and optionally clear the display on exit. |
+| [input](#input-protocols) | count lines, read absolute values or mix control commands and JSON. use [`send`](#socket-mode) for acknowledged batches over a private socket. |
+| [tmux](#one-call-tmux-bootstrap) | open a pane with `tmux-start`, get JSON or shell handles, and resize the pane automatically as workers join and leave. close it when all bars finish or when one designated bar finishes. |
+| [hooks](#completion-hooks) | run shell commands at [startup](#startup-hook) and completion. replace the completion command live or re-arm it for another run. |
+| [agents](#agent-integration) | drive the renderer with the bundled [skill](skills/progress-bar-3000/SKILL.md) or use the [Claude Code mod](claude-code-mod/README.md) for a single progress tool. |
+| [CLI](#flags) | check the build version, get command help and generate completions for Bash, fish, PowerShell and zsh. |
 
 ## quick start
 
-v0.8.1 adds [sorting and live reordering](#sorting-and-moving-bars) for named bars.
+download a pre-built binary from [GitHub releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). Go and `make` are only needed when building from source. run it in a terminal on macos or linux; stdout must be a tty. a truecolour terminal gives the best results.
 
-download a pre-built binary from [github releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). go and make are only needed when building from source. run it in a terminal on macos or linux; stdout must be a tty. a truecolour terminal gives the best results.
-
-| platform | v0.8.1 download |
+| platform | v0.9.0 download |
 |---|---|
-| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.1/progress-bar-3000_0.8.1_darwin_arm64.tar.gz) |
-| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.1/progress-bar-3000_0.8.1_darwin_amd64.tar.gz) |
-| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.1/progress-bar-3000_0.8.1_linux_amd64.tar.gz) |
-| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.1/progress-bar-3000_0.8.1_linux_arm64.tar.gz) |
+| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.9.0/progress-bar-3000_0.9.0_darwin_arm64.tar.gz) |
+| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.9.0/progress-bar-3000_0.9.0_darwin_amd64.tar.gz) |
+| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.9.0/progress-bar-3000_0.9.0_linux_amd64.tar.gz) |
+| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.9.0/progress-bar-3000_0.9.0_linux_arm64.tar.gz) |
 
 extract the matching archive. for example, on an apple silicon mac:
 
 ```sh
 mkdir -p progress-bar-3000
-tar -xzf progress-bar-3000_0.8.1_darwin_arm64.tar.gz -C progress-bar-3000
+tar -xzf progress-bar-3000_0.9.0_darwin_arm64.tar.gz -C progress-bar-3000
 cd progress-bar-3000
 ./progress-bar-3000 --version
 ./progress-bar-3000 --help
 ```
 
-each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.1/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
+each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.9.0/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
 
 ```sh
-archive=progress-bar-3000_0.8.1_darwin_arm64.tar.gz
+archive=progress-bar-3000_0.9.0_darwin_arm64.tar.gz
 awk -v archive="$archive" '$2 == archive' checksums.txt | shasum -a 256 -c -
 ```
 
 on linux, select the matching archive name and use `sha256sum -c -` instead. macos binaries are not notarized.
 
-the default bar fills 90% of the terminal width and follows terminal resizing. use `--width full` to fit the complete row to the viewport, or `--width N` for a fixed bar width. allow room for trailing text in your format; a dedicated `%{phases}` detail row keeps longer labels readable.
+a single unnamed bar fills 90% of the terminal width by default. named bars and `tmux-start` default to `--width full`. use `--width full` to fit the complete row to the viewport, or `--width N` for a fixed bar width. allow room for trailing text in your format; a dedicated `%{phases}` detail row keeps longer labels readable.
 
 one line represents one completed step:
 
@@ -54,9 +63,29 @@ one line represents one completed step:
 } | ./progress-bar-3000 --total 3 --detail=label
 ```
 
+### try multiple bars
+
+this example runs without tmux. the run stays at the top. resetting
+`worker-a` makes it the newest worker, so it moves above `worker-b`.
+the workers have different totals and share a compact row template.
+
+```sh
+printf '%s\n' \
+  '@bar run @set-total 92' '@bar run @value 56' \
+  '@bar worker-b @set-total 60' '@bar worker-b @value 30' \
+  '@bar worker-a @reset' '@bar worker-a @set-total 85' \
+  '@bar worker-a @label move' '@bar worker-a @value 10' |
+  ./progress-bar-3000 --bar run --bar worker-a --bar worker-b \
+    --pin-top run --bar-sort newest-first --detail-format '' \
+    --format '%{bar} %p %{percent:2:7} %{label} %{value}/%{total}'
+```
+
+for a long-running job, see [pinning bars in tmux](#pinning-bars) and
+[reusing workers](#a-run-with-reusable-workers).
+
 ### build from source
 
-requires go 1.26.2 or newer and `make`:
+building from source requires Go 1.26.2 or newer and `make`.
 
 ```sh
 git clone https://github.com/atomicstack/progress-bar-3000.git
@@ -67,6 +96,8 @@ make build
 `make build` stamps the binary with `git describe` output, so `--version` names the tag and commit it came from; override it with `make build VERSION=…`.
 
 ## recent changes
+
+- **v0.9.0** adds [bar pinning](#pinning-bars). repeat `--pin-top NAME` and `--pin-bottom NAME` to keep bars in place while workers sort. change pins at runtime with `@pin-top`, `@pin-bottom` and `@unpin` or their JSON equivalents. the Claude Code mod adds `pinMain`.
 
 - **v0.8.1** renames `age-ascending` to `newest-first` and `age-descending` to `oldest-first` for both startup and live sorting.
 
@@ -265,7 +296,7 @@ the socket and pane id above are placeholders, not defaults. prefer `tmux-start`
 the pane closes automatically. the [agent skill](skills/progress-bar-3000/SKILL.md#running-inside-tmux) contains the complete setup. the caller remains responsible for other resources and any socket files left behind by abruptly killing a pane. put any cleanup commands before `tmux -S "$tmux_socket" kill-pane` in a combined hook, since removing the pane can terminate its processes.
 
 - for [named bars](#named-bars), completion covers all active bars or the selected `--complete-on` bar. a hook fires once per run. repeated 100% updates, overshooting, going backwards, and replacing a hook after it fires do not run it again.
-- `@reset`, `@set-phases`, and json `reset` preserve the current hook and re-arm it. an empty or whitespace-only command disables it.
+- `@reset`, `@set-phases`, and JSON `reset` preserve the hook. they re-arm it when the target participates in completion. an empty or whitespace-only command disables it.
 - setting a hook on an already completed run fires it immediately if no hook has fired yet. reducing the total can also complete a run. with no explicit total, the phase count is used.
 - triggering uses the actual value, not the rounded percent or animated fill. the hook may close the pane before the smoothed fill catches up. eof, input errors, and cancellation below 100% do not trigger it.
 - commands run through `/bin/sh -c`, inherit the renderer's environment and working directory, receive no stdin, and send output to stderr. labels, metadata, and format tokens are never interpolated into commands. use shell quoting for paths and arguments.
@@ -286,15 +317,15 @@ the startup hook shares the serial hook queue, so it always finishes before any 
 
 ## things to know
 
-- the producer runs jobs and reports their success; the renderer only executes commands explicitly configured as completion hooks.
-- stdin eof means completion, even if a producer failed. use socket mode when failure must leave the displayed progress incomplete.
+- the producer runs jobs and reports progress. the renderer runs any configured startup and completion hooks.
+- stdin EOF ends the display at the last reported value, even if the producer failed. use socket mode to keep a partial run visible.
 - feed trusted labels, phases, and metadata: terminal control sequences are not sanitized. keep sockets in a private directory.
 - a bar plus one detail row needs exactly two terminal rows. avoid printing the phase in both `--format` and a detail row.
 - `--clear-on-exit` removes the display; otherwise the final bar stays visible.
 
 ## agent integration
 
-v0.4.0 includes one-call startup and acknowledged updates:
+inside tmux, start a pane and send acknowledged updates.
 
 ```sh
 ./progress-bar-3000 tmux-start --phases build,test,review --total 3 --width full --auto-close
@@ -302,7 +333,7 @@ v0.4.0 includes one-call startup and acknowledged updates:
 ./progress-bar-3000 send --socket-path /tmp/pb-123456/p.sock '@value 1' '@phase-name test'
 ```
 
-see [one-call tmux bootstrap](#one-call-tmux-bootstrap) for defaults and returned handles. these helpers are included in the v0.4.0 and newer prebuilt downloads.
+see [one-call tmux bootstrap](#one-call-tmux-bootstrap) for defaults and returned handles. the same helpers support [named bars](#named-bars), [pinning](#pinning-bars) and custom layouts.
 
 [the bundled skill](skills/progress-bar-3000/SKILL.md) describes socket control, phase updates, and a dedicated tmux pane. the repository also contains a claude code plugin manifest. release archives include the ready-to-run binary; source checkouts and source-based plugin installs need `make build` before using the skill.
 
@@ -336,22 +367,22 @@ the recorder defaults to menlo on macos. on linux, pass `--font /path/to/monospa
 
 ## full reference
 
-<details>
-<summary>flags, input protocols, templates, rendering, and troubleshooting</summary>
+[examples](#examples) · [named bars](#named-bars) · [flags](#flags) · [input protocols](#input-protocols) · [progress semantics](#progress-semantics) · [format templates](#format-templates) · [appearance](#appearance) · [socket mode](#socket-mode) · [tmux](#one-call-tmux-bootstrap) · [troubleshooting](#known-quirks)
 
 ## how it works
 
 1. flags are parsed into a config and validated. bad values fail fast with a
    message naming the flag (for example `--fps must be one of 15, 30, or 60`).
-2. initial state is bootstrapped from `--total`, `--current`, `--phase-file`,
-   and `--phase`.
+2. the renderer creates one bar per `--bar` declaration, or one implicit
+   `main` bar. `--total` and `--current` supply starting values. each named
+   bar can have its own plan. a single bar can use `--phase-file` and `--phase`.
 3. a bubble tea program starts on stdout and redraws at `--fps`.
 4. a reader goroutine pulls lines from the input source (stdin or a unix
    socket), parses each into an event, and sends it to the renderer.
-5. every event mutates a single `State` struct: value, total, phase plan, phase
-   index, label, and a free-form meta map.
-6. `View()` renders `--format` as the first row, then one row per `--detail`
-   key, then one row per `--detail-format` template.
+5. progress events update the selected bar. ordering commands move bars
+   together with their progress, phase plans, metadata and animation state.
+6. for each bar in display order, `View()` renders `--format`, then one row
+   per `--detail` key, then each `--detail-format` template.
 
 exit behaviour depends on the source:
 
@@ -486,6 +517,10 @@ printf '%s\n' \
   ./progress-bar-3000 --bar api=build,test --bar web=bundle,deploy
 ```
 
+all bars are peers. `main` is the default name for a single implicit bar.
+it has no special sorting or completion privileges. use `--pin-top run`
+for placement and `--complete-on run` for auto-close, together or separately.
+
 the default named layout uses `--width full`, `%{bar} %p %{percent}` and
 a `%{phases}` strip below each bar. the same template repeats in display
 order. use `%{bar}` for the name and `%{bar-index}` for the zero-based
@@ -547,8 +582,8 @@ sock=$(printf '%s\n' "$handles" | jq -r .socket)
 
 `@move-bar NAME INDEX` moves the entire bar, including its detail rows, to
 a zero-based position. the other bars keep their relative order. this sets
-manual order, so new bars append and resets stay in place until the next
-`@sort-bars`. sorting preserves each bar's state and completion owner.
+manual order. new bars join the end of the unpinned group and resets
+stay in place until the next `@sort-bars`. sorting preserves each bar's state and completion owner.
 
 `%{bar-index}` and `--bar-index` refer to the current display position.
 explicit sorts, moves and pins affect later events in the same batch. automatic
@@ -558,7 +593,7 @@ use a name to keep targeting the same worker across batches.
 
 ### pinning bars
 
-build from this checkout for pinning support. v0.8.1 supports sorting only.
+pinning is available in v0.9.0 and newer.
 to keep the run above the workers and a summary below them, use the same
 flags with the renderer or `tmux-start`.
 
@@ -619,7 +654,14 @@ sock=$(printf '%s\n' "$handles" | jq -r .socket)
 
 ## flags
 
-run `./progress-bar-3000 --help` for the short form. renderer flags are optional; helper subcommands have their own flags listed below.
+run `./progress-bar-3000 --help` (`-h`) for the renderer flags or
+`./progress-bar-3000 help COMMAND` for a subcommand. `--version` (`-v`)
+prints the build version. see [send](#socket-mode) and [tmux-start](#one-call-tmux-bootstrap)
+for their flags.
+
+generate shell completions with `./progress-bar-3000 completion SHELL`.
+choose `bash`, `fish`, `powershell` or `zsh`. run
+`./progress-bar-3000 completion zsh --help` for zsh setup instructions.
 
 ### progress bootstrap
 
@@ -647,10 +689,10 @@ run `./progress-bar-3000 --help` for the short form. renderer flags are optional
 
 | flag | default | description |
 |---|---|---|
-| `--format TEMPLATE` | `%p %{percent} %{phase}` | template for the first row. see [Format templates](#format-templates). |
-| `--width N` / `--width full` | `0` (automatic) | automatic uses 90% of terminal columns for the bar, with a minimum of one. `full` reserves surrounding text, divides remaining columns between unprefixed bars on each template row, and clips overflow to the viewport. both follow resizing; a positive number stays fixed. template width prefixes take precedence. |
+| `--format TEMPLATE` | `%p %{percent} %{phase}` | first row per bar. named bars default to `%{bar} %p %{percent}`. see [Format templates](#format-templates). |
+| `--width N` / `--width full` | `0` (automatic), `full` for named bars | automatic uses 90% of terminal columns for the bar, with a minimum of one. `full` reserves surrounding text, divides remaining columns between unprefixed bars on each template row, and clips overflow to the viewport. both follow resizing; a positive number stays fixed. template width prefixes take precedence. |
 | `--detail[=KEYS]` | | extra rows below the bar: a comma-separated list of `phase`, `value`, `label`, or `all`. a bare `--detail` means `all`. note the `=`: `--detail phase` does not work because the flag takes an optional value. |
-| `--detail-format TEMPLATE` | | one more row rendered from a template. repeatable; rows appear in the order given, after the keyed `--detail` rows. |
+| `--detail-format TEMPLATE` | | repeat for extra template rows after the keyed `--detail` rows. named bars show a phase strip by default. pass `--detail-format ''` for compact rows. |
 | `--clear-on-exit` | `false` | erase the bar and detail rows when the program exits instead of leaving them on screen. |
 
 ### appearance
@@ -675,9 +717,10 @@ run `./progress-bar-3000 --help` for the short form. renderer flags are optional
 
 ## input protocols
 
-input is line-oriented. blank lines are ignored. any parse error (unknown
-command, malformed number, unknown json field) stops the renderer with a
-non-zero exit and the error on stderr.
+input is line-oriented. blank lines are ignored. a parse error in stdin
+or a raw socket stream stops the renderer with a nonzero exit. an invalid
+[`send` batch](#socket-mode) is rejected as a unit. the renderer keeps
+listening and the sender reports the error.
 
 ### auto-detection
 
@@ -724,8 +767,8 @@ rest of the line is the argument. amounts may be fractional.
 
 | command | argument | effect |
 |---|---|---|
-| `@tick [amount]` | optional float, default `1` | add `amount` to the value. |
-| `@inc <amount>` | required float | same as `@tick`, but the amount is mandatory. |
+| `@tick [amount]` | optional float | add `amount` to the value. omitted or zero means `1`. |
+| `@inc <amount>` | required float | add the exact amount, including zero. |
 | `@value <n>` | float | set the absolute value. |
 | `@set-total <n>` | integer | change the denominator. does not touch the value. |
 | `@phase <index>` | integer, 0-based | select a phase by index. out-of-range indexes are ignored. |
@@ -746,8 +789,8 @@ rest of the line is the argument. amounts may be fractional.
 | `@remove-bar NAME` | name | discard that bar and its state. |
 | `@bar NAME EVENT`, `@bar-index N EVENT` | selector and event | route a progress event, e.g. `@bar api @reset`. |
 
-`@set-phases` does not set the total. send `@set-total` after it (or
-before it, the total survives the reset) so the bar has a denominator.
+`@set-phases` preserves an explicit total. without one, the number of phases
+is the effective total. use `@set-total` when the work count differs.
 
 ### json protocol
 
@@ -802,10 +845,10 @@ works without an explicit total. with an effective total of `0` the bar
 stays empty and the percent reads `0%`.
 
 **value to phase mapping.** when the value changes (tick, inc, or value), the
-current phase is recomputed from it: value 1 maps to phase 0, value 2 to
-phase 1, and so on, clamped to the last phase. this means with a plan of n
-phases and a total of n, ticking after each phase automatically advances the
-phase row. an explicit `@phase`/`@phase-name` overrides the mapping until the
+current phase follows the whole part of the value. values 0 and 1 map to
+the first phase, 2 maps to the second, and so on up to the last phase.
+to highlight the next phase immediately after a step finishes, send its
+name after the progress update. an explicit `@phase`/`@phase-name` overrides the mapping until the
 next value change. json `value` and `tick` can include optional `phase` and `subphase` strings to update those labels atomically with progress. json `phase` accepts an optional `subphase` too. invalid explicit parents leave the automatic progress mapping in effect and skip the child selection.
 
 **phase index in templates.** `%{phase-index}` is 1-based for display;
@@ -817,7 +860,7 @@ the display value snaps to 0 immediately rather than animating down.
 
 **rate and eta.** the renderer keeps the last 8 value samples with
 timestamps. `%{rate}` is the slope between the oldest and newest retained
-sample. `%{eta}` is `(total - value) / rate`, or `0s` when the rate is zero
+sample. `%{eta}` is `(total - value) / rate`, or `0s` when the rate is nonpositive
 or the work is complete. rate and eta are based on progress samples; they
 retain their last estimate during a stall until another value update arrives.
 
@@ -991,12 +1034,10 @@ colour.
 
 ### colour modes
 
-`auto` maps the terminal's detected profile to `truecolor`, `256`, `16`, or
-`none`. detection takes the best of the environment (`COLORTERM`, `TERM`,
-`NO_COLOR`), terminfo, and, inside tmux, `tmux info`'s `Tc`/`RGB` flags.
-truecolor is used when detection is inconclusive. force a mode when
-running under a multiplexer or a ci recorder that misreports its
-capabilities. `none` emits no escape codes at all.
+`auto` maps the detected terminal profile to `truecolor`, `256`, `16` or
+`none`. force a mode with `--color-mode` if a multiplexer or recorder
+misreports its capabilities. `none` disables colour. the renderer still
+uses terminal control sequences to redraw rows.
 
 ### tint animations
 
@@ -1009,7 +1050,6 @@ ambient animations use wall-clock time and event effects use elapsed time since 
 | `cycle` | the gradient slides along the bar on a 4 s loop, folded as start→end→start so there is no visible seam. |
 | `interference` | opposing waves create moving intersections of light. |
 | `edge-glow` | a localized halo expands and contracts at the fill boundary every 2.8 s. |
-
 | `milestone-ripple` | a backward ripple after an actual progress advance; fades out within 1.4 s. |
 
 use a comma-separated list to layer effects. see [composable animations](#composable-animations) for granular demos and the combined reel.
@@ -1087,7 +1127,9 @@ for two decimal places and a stable percentage width, set the format at startup.
 ./progress-bar-3000 tmux-start --phases build,test,review --format '%p %{percent:2:7}'
 ```
 
-bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it validates the inherited server pid and pins all tmux operations and the completion hook to the socket from `TMUX` with `-S`; malformed context or a replacement server fails before splitting. pane ids are server-local, so a pane id alone must never be used to reconstruct the server context. it uses that pane directly as `-t` in a single `tmux -S <verified-server-socket> split-window -d -v -l 2` invocation which also starts the renderer command, then verifies the new pane belongs to the same window. it sets `gradient-granular`, cycling tint, and a `%{phases}` detail row per bar by default. with `--clear-border-format` it also empties only its own pane's border format string with `tmux -S <verified-server-socket> set-option -p -t <pane> pane-border-format ""`; by default the border is left alone.
+bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it validates the inherited server PID and uses the socket from `TMUX` with `-S` for every tmux operation, including cleanup. malformed context or a replacement server fails before splitting. pane IDs are local to each server.
+
+`tmux-start` splits below the calling pane and verifies that the new pane belongs to the same window. the initial height is the number of bars times the rows per bar. adding or removing bars resizes the same pane. the defaults are `gradient-granular`, cycling tint and a `%{phases}` detail row per bar. `--clear-border-format` clears the new pane's border text and leaves the border line in place.
 
 if the parent pane is missing, the agent may have inherited stale tmux variables after a pane closed or the server restarted. tmux can return an empty window id with exit zero; older binaries report `tmux returned an invalid parent window id ""`. refresh both `TMUX` and `TMUX_PANE` from the intended live pane in the agent/tool host's environment before retrying. do not substitute an arbitrary active pane. the [skill's recovery instructions](skills/progress-bar-3000/SKILL.md#stale-tmux-environment) include read-only diagnostic commands.
 
@@ -1095,9 +1137,10 @@ single-bar startup sends `@set-phases` first. named startup supplies the plans d
 
 ## claude code plugin
 
-the repo root is a claude code plugin. once installed, the skill resolves the
-binary at `$CLAUDE_PLUGIN_ROOT/progress-bar-3000`; in a plain checkout it
-uses `./progress-bar-3000`. either way the binary must be built first:
+the repo root is a Claude Code plugin. the skill uses
+`$CLAUDE_PLUGIN_ROOT/progress-bar-3000` in an installed plugin or
+`./progress-bar-3000` in a checkout. release archives include the executable.
+for source installations, build it first.
 
 ```bash
 make build                                # in a checkout
@@ -1111,13 +1154,18 @@ names, defaults, or output layout need a matching edit to the skill.
 
 ### claude code mod
 
-[`claude-code-mod/`](claude-code-mod/README.md) is a separate claude code
-plugin, a mod, that drives the same renderer without the skill. the model
-calls a single tool, `mcp__progress-bar-3000__progress`, and sends it the usual event
-lines. the mod runs `tmux-start` for the first batch and `send` for every batch after it. it
-closes only its own pane, either on `@close` or when the session ends. claude
-code draws nothing itself, so typing stays responsive. the skill is still the
-interface for other agents, such as codex.
+the [Claude Code mod](claude-code-mod/README.md) provides one tool,
+`mcp__progress-bar-3000__progress`. pass an array of event strings in
+`events`. start with `@set-phases` or a JSON reset containing a plan. the
+mod opens the pane, forwards updates and closes its own pane on completion,
+on `@close` or at session end. `/progress-bar` shows the current pane.
+
+set `binary` to select the executable, `format` for the first row,
+`barSort` for worker ordering and `pinMain` to `top` or `bottom` to keep
+the opening bar in place. leave `pinMain` empty to sort all bars together.
+the mod waits for all bars to finish. use `tmux-start --complete-on NAME`
+directly for a designated completion bar. Codex and other agents can use
+the [bundled skill](skills/progress-bar-3000/SKILL.md).
 
 ## development
 
@@ -1168,8 +1216,6 @@ rendering assertions.
   top when the terminal has fewer rows than the frame, so an undersized tmux
   pane shows the bottom detail rows and drops the bar. give the pane one row
   per printed row.
-- **stdin eof means done.** in pipe mode the renderer exits and snaps to the
-  final value when the producer closes the pipe, even if the producer failed.
+- **stdin EOF ends the display.** closing the pipe shows the last reported
+  value and exits. it does not advance incomplete work to 100%.
   use socket mode for fallible workflows where the final state matters.
-
-</details>
