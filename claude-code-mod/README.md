@@ -45,9 +45,9 @@ costs the prompt's ui thread nothing.
 ## config
 
 `barSort` sets the initial [bar order](../README.md#sorting-and-moving-bars)
-with renderer v0.8.0 or newer. leave it empty for the
-default declaration order. use `name` for alphabetical order,
-`age-ascending` for newest first or `age-descending` for oldest first.
+with renderer v0.8.1 or newer. leave it empty for the
+default declaration order. choose `name` for alphabetical order or
+`newest-first` or `oldest-first` to sort by age.
 resetting a bar restarts its age. send `@move-bar main 0` for manual
 placement or `@sort-bars index` to restore declaration order at runtime.
 

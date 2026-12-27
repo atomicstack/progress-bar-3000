@@ -1,13 +1,13 @@
 {
   "name": "progress-bar-3000",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "drives the progress-bar-3000 renderer in a two-row tmux pane below claude code, through a tool the model calls",
   "types": "./types/index.d.ts",
   "userConfig": {
     "barSort": {
       "type": "string",
       "title": "bar order",
-      "description": "sort bars by index, name, age-ascending (newest first) or age-descending (oldest first). leave empty for the renderer default.",
+      "description": "sort bars by index, name, newest-first or oldest-first. leave empty for the renderer default.",
       "default": ""
     },
     "format": {

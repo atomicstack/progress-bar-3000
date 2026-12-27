@@ -9,6 +9,7 @@ import (
 func TestRejectMalformedBarOrderEvents(t *testing.T) {
 	for _, line := range []string{
 		"@sort-bars", "@sort-bars other", "@sort-bars last-started", "@move-bar a", "@move-bar a -1", "@move-bar a 1 extra",
+		"@sort-bars age-ascending", "@sort-bars age-descending",
 		"@bar a @sort-bars name", "@bar-index 0 @move-bar web 0",
 		`{"type":"move_bar","bar":"api"}`, `{"type":"move_bar","index":1}`,
 		`{"type":"sort_bars","by":"name","bar":"web"}`, `{"type":"sort_bars","by":"name","bar_index":1}`,

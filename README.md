@@ -12,31 +12,31 @@ a terminal progress renderer for shell scripts and agents. send events over stdi
 
 ## quick start
 
-v0.8.0 adds [sorting and live reordering](#sorting-and-moving-bars) for named bars.
+v0.8.1 adds [sorting and live reordering](#sorting-and-moving-bars) for named bars.
 
 download a pre-built binary from [github releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). go and make are only needed when building from source. run it in a terminal on macos or linux; stdout must be a tty. a truecolour terminal gives the best results.
 
-| platform | v0.8.0 download |
+| platform | v0.8.1 download |
 |---|---|
-| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.0/progress-bar-3000_0.8.0_darwin_arm64.tar.gz) |
-| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.0/progress-bar-3000_0.8.0_darwin_amd64.tar.gz) |
-| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.0/progress-bar-3000_0.8.0_linux_amd64.tar.gz) |
-| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.0/progress-bar-3000_0.8.0_linux_arm64.tar.gz) |
+| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.1/progress-bar-3000_0.8.1_darwin_arm64.tar.gz) |
+| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.1/progress-bar-3000_0.8.1_darwin_amd64.tar.gz) |
+| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.1/progress-bar-3000_0.8.1_linux_amd64.tar.gz) |
+| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.1/progress-bar-3000_0.8.1_linux_arm64.tar.gz) |
 
 extract the matching archive. for example, on an apple silicon mac:
 
 ```sh
 mkdir -p progress-bar-3000
-tar -xzf progress-bar-3000_0.8.0_darwin_arm64.tar.gz -C progress-bar-3000
+tar -xzf progress-bar-3000_0.8.1_darwin_arm64.tar.gz -C progress-bar-3000
 cd progress-bar-3000
 ./progress-bar-3000 --version
 ./progress-bar-3000 --help
 ```
 
-each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.0/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
+each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.8.1/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
 
 ```sh
-archive=progress-bar-3000_0.8.0_darwin_arm64.tar.gz
+archive=progress-bar-3000_0.8.1_darwin_arm64.tar.gz
 awk -v archive="$archive" '$2 == archive' checksums.txt | shasum -a 256 -c -
 ```
 
@@ -67,6 +67,8 @@ make build
 `make build` stamps the binary with `git describe` output, so `--version` names the tag and commit it came from; override it with `make build VERSION=…`.
 
 ## recent changes
+
+- **v0.8.1** renames `age-ascending` to `newest-first` and `age-descending` to `oldest-first` for both startup and live sorting.
 
 - **v0.8.0** adds [bar ordering](#sorting-and-moving-bars). choose declaration order, name, newest first or oldest first with `--bar-sort`. change the order while running with `@sort-bars` or move a single bar with `@move-bar NAME INDEX`. the Claude Code mod accepts `barSort`.
 
@@ -520,14 +522,14 @@ send `--bar run '@value 92'` when all 92 games finish.
 
 ### sorting and moving bars
 
-use `--bar-sort` with the renderer or `tmux-start` in v0.8.0 or newer.
+use `--bar-sort` with the renderer or `tmux-start` in v0.8.1 or newer.
 
 | mode | display order |
 |---|---|
 | `index` (default) | original declaration order, then creation order. removing and re-adding a name gives it a new position at the end. |
 | `name` | ascending, case-sensitive text order. for numbered workers use `worker-01`, `worker-02`, …, `worker-10`. |
-| `age-ascending` | newest first. adding or resetting a bar moves it to the top. |
-| `age-descending` | oldest first. adding or resetting a bar moves it to the bottom. |
+| `newest-first` | newest first. adding or resetting a bar moves it to the top. |
+| `oldest-first` | oldest first. adding or resetting a bar moves it to the bottom. |
 
 age starts at declaration, addition or reset. when bars start together,
 the first declared bar is the oldest. ordinary progress and label updates
@@ -537,8 +539,8 @@ leave the order alone.
 handles=$(./progress-bar-3000 tmux-start --bar run=load,play --bar worker-b --bar worker-a \
   --bar-sort name --complete-on run)
 sock=$(printf '%s\n' "$handles" | jq -r .socket)
-./progress-bar-3000 send --socket-path "$sock" '@sort-bars age-ascending'
-./progress-bar-3000 send --socket-path "$sock" '@sort-bars age-descending'
+./progress-bar-3000 send --socket-path "$sock" '@sort-bars newest-first'
+./progress-bar-3000 send --socket-path "$sock" '@sort-bars oldest-first'
 ./progress-bar-3000 send --socket-path "$sock" '@move-bar run 0'
 ./progress-bar-3000 send --socket-path "$sock" '@sort-bars index'
 ```
@@ -597,7 +599,7 @@ run `./progress-bar-3000 --help` for the short form. renderer flags are optional
 | `--total N` | `0` | denominator. if `0` and a phase plan exists, both the bar and percent fall back to the phase count (see [Progress semantics](#progress-semantics)). |
 | `--current N` | `0` | starting value. |
 | `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) in declaration order. |
-| `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name`, `age-ascending` or `age-descending`. |
+| `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name`, `newest-first` or `oldest-first`. |
 | `--complete-on NAME` | all bars | select one bar to trigger completion. |
 | `--phase-file PATH` | | load the phase plan from a file before any events arrive. see [Phase files](#phase-files). |
 | `--phase NAME` | | select the starting phase by name. only meaningful together with `--phase-file`. |
@@ -707,7 +709,7 @@ rest of the line is the argument. amounts may be fractional.
 | `@reset` | none | reset progress as above without changing the phase plan or total; re-arm the completion hook if this bar controls completion. |
 | `@on-complete <command>` | shell command, optional | replace the completion hook; no command clears it. |
 | `@add-bar NAME[=a,b]` | unique name and optional plan | insert a fresh bar at zero in the active order. |
-| `@sort-bars MODE` | `index`, `name`, `age-ascending`, `age-descending` | sort all bars now and keep that order active. |
+| `@sort-bars MODE` | `index`, `name`, `newest-first`, `oldest-first` | sort all bars now and keep that order active. |
 | `@move-bar NAME INDEX` | name and zero-based destination | move one bar and switch to manual order. |
 | `@remove-bar NAME` | name | discard that bar and its state. |
 | `@bar NAME EVENT`, `@bar-index N EVENT` | selector and event | route a progress event, e.g. `@bar api @reset`. |
@@ -1034,7 +1036,7 @@ the command prints json handles: `pane`, `socket`, `pid`, and `window`. retain t
 |---|---|---|
 | `--phases a,b,c` | required without `--bar` | nonempty comma-separated phase names |
 | `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) instead of `--phases` |
-| `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name`, `age-ascending` or `age-descending` |
+| `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name`, `newest-first` or `oldest-first` |
 | `--complete-on NAME` | all bars | select the bar that closes the pane |
 | `--total N` | phase count | positive work total |
 | `--width WIDTH` | `full` | full viewport row, automatic `0`, or positive columns |

@@ -23,7 +23,7 @@ use it for multi-phase tasks expected to take longer than 5-10 seconds. send a b
 events (one string each):
 - "@set-phases a,b,c" must be the first event of the first call: it opens the pane with that plan. sending it later replaces the plan and resets progress.
 - "@set-total N" sets the denominator (defaults to the phase count).
-- for named bars, "@sort-bars index", "@sort-bars name", "@sort-bars age-ascending" (newest first) or "@sort-bars age-descending" (oldest first) sets automatic ordering. "@move-bar NAME INDEX" switches to manual order (zero-based). use names to target workers after sorting.
+- for named bars, "@sort-bars index", "@sort-bars name", "@sort-bars newest-first" or "@sort-bars oldest-first" sets automatic ordering. "@move-bar NAME INDEX" switches to manual order (zero-based). use names to target workers after sorting.
 - "@value N" sets absolute progress; "@tick [N]" / "@inc N" add completed work.
 - "@phase-name NAME" / "@phase INDEX" selects a phase (zero-based index).
 - "@set-subphases x,y" / "@subphase-name x" / "@subphase INDEX" manage the current phase's children.

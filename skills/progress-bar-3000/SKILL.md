@@ -53,7 +53,7 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 | helper flag | default | purpose |
 |---|---|---|
 | `tmux-start --bar NAME[=a,b]` | single `main` | repeat for independent named bars |
-| `tmux-start --bar-sort MODE` | `index` | `index` for declaration order, `name` for text order, `age-ascending` for newest first, `age-descending` for oldest first |
+| `tmux-start --bar-sort MODE` | `index` | `index` for declaration order, `name` for text order, `newest-first` or `oldest-first` for age |
 | `tmux-start --complete-on NAME` | all bars | select the bar that triggers cleanup |
 | `tmux-start --detail-format TEMPLATE` | `%{phases}` | repeat for additional rows, empty for compact mode |
 | `send --bar NAME` / `send --bar-index N` | unset | select a bar for the entire batch |
@@ -111,8 +111,8 @@ progress-bar-3000 send --socket-path "$sock" --bar-index 1 '@value 10' '@phase-n
 
 ### ordering live bars
 
-use v0.8.0 or newer for sorting and moving bars.
-both the renderer and `tmux-start` accept this flag. the following events
+use v0.8.1 or newer for sorting and moving bars.
+both the renderer and `tmux-start` accept `--bar-sort MODE`. the following events
 operate on the whole pane, so omit the sender's `--bar` and `--bar-index`.
 
 ```sh
@@ -122,8 +122,8 @@ progress-bar-3000 send --socket-path "$sock" '@sort-bars index'
 ```
 
 `index` restores declaration and addition order. `name` sorts ascending
-with case preserved. `age-ascending` puts the most recently added or reset
-bar first. `age-descending` puts the oldest bar first. a manual move uses a zero-based destination and disables automatic
+with case preserved. `newest-first` puts the most recently added or reset
+bar first. `oldest-first` puts the oldest bar first. a manual move uses a zero-based destination and disables automatic
 sorting until the next `@sort-bars`. explicit changes affect subsequent
 events immediately. reset-driven movement happens at the end of the batch.
 ordering leaves progress, phase plans and completion ownership intact.
