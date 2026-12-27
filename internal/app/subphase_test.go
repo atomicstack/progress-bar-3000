@@ -61,8 +61,8 @@ func TestSubphaseLifecycle(t *testing.T) {
 		if got := m.View().Content; got != step.want {
 			t.Fatalf("after %s: view = %q, want %q", step.line, got, step.want)
 		}
-		if m.state.Value != 0 {
-			t.Fatalf("subphase command changed progress: %v", m.state.Value)
+		if m.bars[0].state.Value != 0 {
+			t.Fatalf("subphase command changed progress: %v", m.bars[0].state.Value)
 		}
 	}
 }
@@ -86,10 +86,10 @@ func TestSubphaseCombinedProgressUpdates(t *testing.T) {
 			m := NewModel(config.Config{Format: "%{phase}", FPS: 60}, progress.State{})
 			m = applySubphaseLine(t, m, `{"type":"reset","total":100,"phases":[{"name":"build","subphases":["compile","link"]},{"name":"test","subphases":["unit","integration"]},"ship"]}`)
 			m = applySubphaseLine(t, m, tc.line)
-			if got := m.View().Content; got != tc.wantPhase || m.state.Value != tc.wantValue || m.state.Total != 100 {
-				t.Fatalf("view = %q, value = %v, total = %d; want %q, %v, 100", got, m.state.Value, m.state.Total, tc.wantPhase, tc.wantValue)
+			if got := m.View().Content; got != tc.wantPhase || m.bars[0].state.Value != tc.wantValue || m.bars[0].state.Total != 100 {
+				t.Fatalf("view = %q, value = %v, total = %d; want %q, %v, 100", got, m.bars[0].state.Value, m.bars[0].state.Total, tc.wantPhase, tc.wantValue)
 			}
-			if m.state.DisplayValue != 0 {
+			if m.bars[0].state.DisplayValue != 0 {
 				t.Fatal("combined update bypassed progress smoothing")
 			}
 		})
@@ -136,7 +136,7 @@ func TestSubphaseUpdatesPreserveCompletionLifecycle(t *testing.T) {
 	} {
 		m = applySubphaseLine(t, m, line)
 	}
-	if m.state.EffectiveTotal() != 2 || m.completionFired {
+	if m.bars[0].state.EffectiveTotal() != 2 || m.completionFired {
 		t.Fatal("subphase selection changed total or fired completion")
 	}
 	m = applySubphaseLine(t, m, `{"type":"value","value":2,"phase":"build","subphase":"link"}`)

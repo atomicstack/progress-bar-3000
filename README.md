@@ -12,6 +12,9 @@ a terminal progress renderer for shell scripts and agents. send events over stdi
 
 ## quick start
 
+for [multiple named bars](#named-bars), build this checkout with `make build`.
+the v0.6.3 downloads below support a single bar.
+
 download a pre-built binary from [github releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). go and make are only needed when building from source. run it in a terminal on macos or linux; stdout must be a tty. a truecolour terminal gives the best results.
 
 | platform | v0.6.3 download |
@@ -256,7 +259,7 @@ the socket and pane id above are placeholders, not defaults. prefer `tmux-start`
 
 the pane closes automatically. the [agent skill](skills/progress-bar-3000/SKILL.md#running-inside-tmux) contains the complete setup. the caller remains responsible for other resources and any socket files left behind by abruptly killing a pane. put any cleanup commands before `tmux -S "$tmux_socket" kill-pane` in a combined hook, since removing the pane can terminate its processes.
 
-- a hook fires once per run. repeated 100% updates, overshooting, going backwards, and replacing a hook after it fires do not run it again.
+- for [named bars](#named-bars), completion covers all active bars or the selected `--complete-on` bar. a hook fires once per run. repeated 100% updates, overshooting, going backwards, and replacing a hook after it fires do not run it again.
 - `@reset`, `@set-phases`, and json `reset` preserve the current hook and re-arm it. an empty or whitespace-only command disables it.
 - setting a hook on an already completed run fires it immediately if no hook has fired yet. reducing the total can also complete a run. with no explicit total, the phase count is used.
 - triggering uses the actual value, not the rounded percent or animated fill. the hook may close the pane before the smoothed fill catches up. eof, input errors, and cancellation below 100% do not trigger it.
@@ -296,7 +299,7 @@ v0.4.0 includes one-call startup and acknowledged updates:
 
 see [one-call tmux bootstrap](#one-call-tmux-bootstrap) for defaults and returned handles. these helpers are included in the v0.4.0 and newer prebuilt downloads.
 
-[the bundled skill](skills/progress-bar-3000/SKILL.md) describes socket control, phase updates, and a dedicated two-row tmux pane. the repository also contains a claude code plugin manifest. release archives include the ready-to-run binary; source checkouts and source-based plugin installs need `make build` before using the skill.
+[the bundled skill](skills/progress-bar-3000/SKILL.md) describes socket control, phase updates, and a dedicated tmux pane. the repository also contains a claude code plugin manifest. release archives include the ready-to-run binary; source checkouts and source-based plugin installs need `make build` before using the skill.
 
 in claude code, [the tmux mod](claude-code-mod/README.md) can replace the skill. it gives the model one `progress` tool, then starts, updates and closes the pane itself.
 
@@ -461,6 +464,89 @@ printf '%s\n' a b c | ./progress-bar-3000 --total 3 --clear-on-exit
 see [socket updates and custom rows](#socket-updates-and-custom-rows) for a
 complete example with a private socket directory and the acknowledged sender.
 
+## named bars
+
+repeat `--bar NAME[=phase,phase,...]` to stack independent bars in one
+terminal or one tmux pane. each bar has its own total, value, phases,
+subphases, label, metadata, timer, rate, ETA and animation state.
+names are case-sensitive and unique. omit whitespace, control characters,
+commas and equals signs from names.
+
+```sh
+printf '%s\n' \
+  '@bar api @set-subphases compile,link' \
+  '@bar api @subphase-name link' \
+  '@bar web @value 1' \
+  '@bar web @phase-name deploy' |
+  ./progress-bar-3000 --bar api=build,test --bar web=bundle,deploy
+```
+
+the default named layout uses `--width full`, `%{bar} %p %{percent}` and
+a `%{phases}` strip below each bar. the same template repeats in display
+order. use `%{bar}` for the name and `%{bar-index}` for the zero-based
+index. set `--detail-format ''` for one row per bar, or repeat
+`--detail-format` for additional rows. tmux templates are single-line.
+
+### a run with reusable workers
+
+this example uses one compact row per bar. only the run bar closes the
+pane. set the run total before advancing it.
+
+```sh
+handles=$(./progress-bar-3000 tmux-start --bar run --bar worker \
+  --complete-on run --format '%{label} %{value}/%{total}' --detail-format '')
+sock=$(printf '%s\n' "$handles" | jq -r .socket)
+./progress-bar-3000 send --socket-path "$sock" --bar run \
+  '@label games' '@set-total 92' '@value 55'
+./progress-bar-3000 send --socket-path "$sock" --bar worker \
+  '@reset' '@set-total 85' '@label 2026-12-06 56/92 move' '@value 10'
+```
+
+the two rows now read
+
+```text
+games 55/92
+2026-12-06 56/92 move 10/85
+```
+
+use `--bar-index 1` in place of `--bar worker` to target the second row
+group. start the next game with another worker reset, total and label in
+one send. each reset clears only that bar's value, label, metadata and
+rate history, restarts its timer and rewinds its retained phase plan.
+send `--bar run '@value 92'` when all 92 games finish.
+
+### adding, removing and addressing bars
+
+```sh
+./progress-bar-3000 send --socket-path "$sock" \
+  '@add-bar spare=load,play' '@bar spare @set-total 85'
+./progress-bar-3000 send --socket-path "$sock" --json \
+  '{"type":"set_subphases","bar":"spare","phase":"play","subphases":["open","end"]}' \
+  '{"type":"value","bar":"spare","value":10,"phase":"play","subphase":"open"}'
+./progress-bar-3000 send --socket-path "$sock" '@remove-bar spare'
+```
+
+- additions append. removal immediately frees the name and shifts later
+  indices. prefer names when the set can change. a legacy single bar is
+  called `main` and keeps its progress when another bar joins.
+- use one selector per update. `send --bar NAME` and `send --bar-index N`
+  target an entire batch. for mixed batches or stdin, prefix each event
+  with `@bar NAME` or `@bar-index N`, or supply JSON `bar` or `bar_index`.
+  an unqualified progress update requires exactly one active bar.
+- a duplicate name, missing target or out-of-range index rejects the entire
+  acknowledged batch. targets resolve in event order, even after removals.
+  tmux resizes the owned pane to fit the final set. if the rows do not fit,
+  the batch fails. removing all bars leaves an idle renderer ready for additions.
+- `--total` sets the initial denominator for each declared bar. otherwise each
+  uses its own phase count. use targeted `@set-total` for different workloads.
+  use a targeted JSON `reset` with `phases` to install a structured plan.
+  `--phase` and `--phase-file` are for the single-bar invocation.
+- by default the global completion hook fires once all active bars have
+  reached positive totals. `--complete-on NAME` makes just that bar control
+  the hook and tmux auto-close. declare it at startup. it cannot be removed.
+  only resetting the designated bar re-arms its hook. named batches check
+  completion after the final event and acknowledge before starting the hook.
+
 ## flags
 
 run `./progress-bar-3000 --help` for the short form. renderer flags are optional; helper subcommands have their own flags listed below.
@@ -471,6 +557,8 @@ run `./progress-bar-3000 --help` for the short form. renderer flags are optional
 |---|---|---|
 | `--total N` | `0` | denominator. if `0` and a phase plan exists, both the bar and percent fall back to the phase count (see [Progress semantics](#progress-semantics)). |
 | `--current N` | `0` | starting value. |
+| `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) in display order. |
+| `--complete-on NAME` | all bars | select one bar to trigger completion. |
 | `--phase-file PATH` | | load the phase plan from a file before any events arrive. see [Phase files](#phase-files). |
 | `--phase NAME` | | select the starting phase by name. only meaningful together with `--phase-file`. |
 
@@ -576,8 +664,11 @@ rest of the line is the argument. amounts may be fractional.
 | `@label <text>` | text | set the free-form label shown by `%{label}` and the `label` detail row. |
 | `@meta key=value` | `key=value` | merge one key into the meta map, read back with `%{meta:key}`. repeat to set several keys; later values overwrite earlier ones with the same key. |
 | `@set-phases a,b,c` | comma list | replace the phase plan **and reset** progress: value goes to 0, label and meta are cleared, rate samples are dropped. total is kept. an empty list keeps the existing plan but still resets. |
-| `@reset` | none | reset progress as above without changing the phase plan or total; re-arm the completion hook. |
+| `@reset` | none | reset progress as above without changing the phase plan or total; re-arm the completion hook if this bar controls completion. |
 | `@on-complete <command>` | shell command, optional | replace the completion hook; no command clears it. |
+| `@add-bar NAME[=a,b]` | unique name and optional plan | append a fresh bar at zero. |
+| `@remove-bar NAME` | name | discard that bar and its state. |
+| `@bar NAME EVENT`, `@bar-index N EVENT` | selector and event | route a progress event, e.g. `@bar api @reset`. |
 
 `@set-phases` does not set the total. send `@set-total` after it (or
 before it, the total survives the reset) so the bar has a denominator.
@@ -587,9 +678,13 @@ before it, the total survives the reset) so the bar has a denominator.
 one json object per line. unknown fields are rejected, so keep payloads to
 the fields listed. fields default to their zero values unless marked required.
 `subphase` requires either `name` or `index`; `set_subphases` requires an array.
+progress events accept either `bar` (name) or `bar_index` (zero-based).
+`on_complete` is global and takes neither selector.
 
 | `type` | fields | effect |
 |---|---|---|
+| `add_bar` | `bar`, optional `total` and `phases` | append a named bar, optionally with a structured phase plan. |
+| `remove_bar` | `bar` | remove a bar by name. |
 | `tick` | `amount` (float, `0` or absent means `1`), optional `label`, `phase`, `subphase` (strings) | add `amount` to the value and, if `label` is non-empty, set the label. |
 | `value` | `value` (float), optional `phase`, `subphase` (strings) | set the absolute value. |
 | `set_total` | `total` (int) | change the denominator. |
@@ -682,6 +777,7 @@ mistakes fail before the bar draws.
 | `%{phase-index}` | current phase number, 1-based. |
 | `%{phase-count}` | number of phases in the plan. |
 | `%{label}` | the last `@label` text. |
+| `%{bar}`, `%{bar-index}` | current bar name and zero-based position in display order. |
 | `%{value}` | current value, rounded to an integer by default. `%{value:2}` shows `1.25` for `@value 1.25`. |
 | `%{total}` | the effective total (see [Progress semantics](#progress-semantics)). |
 | `%{rate}` | units per second, two decimals by default, with a `/s` suffix. `%{rate:1}` shows e.g. `12.3/s`. |
@@ -858,6 +954,7 @@ use a sender and renderer that both include these helpers (v0.4.0 or newer). `se
 | sender flag | default | description |
 |---|---|---|
 | `--socket-path PATH` | required | renderer socket |
+| `--bar NAME`, `--bar-index N` | none | target each event by name or zero-based display index. |
 | `--json` | `false` | require each event to be a json object |
 | `--timeout DURATION` | `3s` | maximum connect, send and acknowledgement duration |
 
@@ -891,10 +988,13 @@ the command prints json handles: `pane`, `socket`, `pid`, and `window`. retain t
 
 | bootstrap flag | default | description |
 |---|---|---|
-| `--phases a,b,c` | required | nonempty comma-separated phase names |
+| `--phases a,b,c` | required without `--bar` | nonempty comma-separated phase names |
+| `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) instead of `--phases` |
+| `--complete-on NAME` | all bars | select the bar that closes the pane |
 | `--total N` | phase count | positive work total |
 | `--width WIDTH` | `full` | full viewport row, automatic `0`, or positive columns |
-| `--format TEMPLATE` | `%p %{percent}` | nonempty single-line [first row template](#format-templates). the second row always shows `%{phases}`. |
+| `--format TEMPLATE` | `%p %{percent}` | single-line [first row](#format-templates) per bar. named bars also show `%{bar}` by default. |
+| `--detail-format TEMPLATE` | `%{phases}` | repeat for extra rows per bar. pass an empty string for one row per bar. |
 | `--auto-close` | `true` | remove the private socket directory and exact pane at completion; use `--auto-close=false` to manage cleanup yourself |
 | `--clear-border-format` | `false` | set the new pane's `pane-border-format` to an empty string; the border line itself remains |
 | `--output FORMAT` | `json` | `json` or `shell` |
@@ -906,11 +1006,11 @@ for two decimal places and a stable percentage width, set the format at startup.
 ./progress-bar-3000 tmux-start --phases build,test,review --format '%p %{percent:2:7}'
 ```
 
-bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it validates the inherited server pid and pins all tmux operations and the completion hook to the socket from `TMUX` with `-S`; malformed context or a replacement server fails before splitting. pane ids are server-local, so a pane id alone must never be used to reconstruct the server context. it uses that pane directly as `-t` in a single `tmux -S <verified-server-socket> split-window -d -v -l 2` invocation which also starts the renderer command, then verifies the new pane belongs to the same window. it sets `gradient-granular`, cycling tint, and one `%{phases}` detail row. with `--clear-border-format` it also empties only its own pane's border format string with `tmux -S <verified-server-socket> set-option -p -t <pane> pane-border-format ""`; by default the border is left alone.
+bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it validates the inherited server pid and pins all tmux operations and the completion hook to the socket from `TMUX` with `-S`; malformed context or a replacement server fails before splitting. pane ids are server-local, so a pane id alone must never be used to reconstruct the server context. it uses that pane directly as `-t` in a single `tmux -S <verified-server-socket> split-window -d -v -l 2` invocation which also starts the renderer command, then verifies the new pane belongs to the same window. it sets `gradient-granular`, cycling tint, and a `%{phases}` detail row per bar by default. with `--clear-border-format` it also empties only its own pane's border format string with `tmux -S <verified-server-socket> set-option -p -t <pane> pane-border-format ""`; by default the border is left alone.
 
 if the parent pane is missing, the agent may have inherited stale tmux variables after a pane closed or the server restarted. tmux can return an empty window id with exit zero; older binaries report `tmux returned an invalid parent window id ""`. refresh both `TMUX` and `TMUX_PANE` from the intended live pane in the agent/tool host's environment before retrying. do not substitute an arbitrary active pane. the [skill's recovery instructions](skills/progress-bar-3000/SKILL.md#stale-tmux-environment) include read-only diagnostic commands.
 
-it sends `@set-phases` first, initializes total/value/phase, registers cleanup, and verifies the initial two-row frame before returning success. failed startup rolls back owned resources. completion is acknowledged before the hook removes the socket directory and pane. if later task work fails below 100%, the caller must remove the saved owned pane and directory explicitly; do not fake completion to clean up. the [agent skill](skills/progress-bar-3000/SKILL.md) provides the complete workflow and honest milestone rules.
+single-bar startup sends `@set-phases` first. named startup supplies the plans directly to the renderer. both register cleanup when requested and verify the initial pane height and layout before returning success. failed startup rolls back owned resources. completion is acknowledged before the hook removes the socket directory and pane. if later task work fails below 100%, the caller must remove the saved owned pane and directory explicitly; do not fake completion to clean up. the [agent skill](skills/progress-bar-3000/SKILL.md) provides the complete workflow and honest milestone rules.
 
 ## claude code plugin
 
@@ -925,7 +1025,7 @@ make -C "$CLAUDE_PLUGIN_ROOT" build       # in an installed plugin
 
 the skill triggers on requests like "show progress" or "add a progress bar"
 during multi-step work and drives the renderer using socket mode from a
-two-row pane at the bottom of the agent's tmux window. changes to flag
+pane at the bottom of the agent's tmux window. changes to flag
 names, defaults, or output layout need a matching edit to the skill.
 
 ### claude code mod

@@ -36,7 +36,7 @@ func TestFullWidthFitsRenderedRow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := renderTemplate(tpl, resolver{cfg: m.cfg, state: m.state, termWidth: tc.columns})
+			got := renderTemplate(tpl, resolver{cfg: m.cfg, state: m.bars[0].state, termWidth: tc.columns})
 			if w := ansi.StringWidth(got); w != tc.wantWidth {
 				t.Fatalf("row width = %d, want %d: %q", w, tc.wantWidth, got)
 			}
@@ -67,7 +67,7 @@ func TestFullWidthMeasuresColoredWideBackground(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := renderTemplate(tpl, resolver{cfg: m.cfg, state: m.state, termWidth: 20})
+	got := renderTemplate(tpl, resolver{cfg: m.cfg, state: m.bars[0].state, termWidth: 20})
 	if w := ansi.StringWidth(got); w != 20 || !strings.HasSuffix(got, "50%") {
 		t.Fatalf("row must fit with percentage intact: width = %d, row = %q", w, got)
 	}
@@ -76,12 +76,12 @@ func TestFullWidthMeasuresColoredWideBackground(t *testing.T) {
 func TestFullWidthBudgetsEachTemplateLine(t *testing.T) {
 	m := barWidthModel("%p %{percent}\n%p %{phase}\n\n%7{progress} %%\n", 0)
 	m.cfg.WidthFull = true
-	m.state.Phases = []string{"build"}
+	m.bars[0].state.Phases = []string{"build"}
 	tpl, err := fmtx.Parse(m.cfg.Format)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := renderTemplate(tpl, resolver{cfg: m.cfg, state: m.state, termWidth: 30})
+	got := renderTemplate(tpl, resolver{cfg: m.cfg, state: m.bars[0].state, termWidth: 30})
 	lines := strings.Split(got, "\n")
 	if len(lines) != 5 {
 		t.Fatalf("line count = %d, want 5: %q", len(lines), got)

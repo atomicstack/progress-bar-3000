@@ -3,6 +3,8 @@ package input
 type Kind string
 
 const (
+	KindAddBar       Kind = "add_bar"
+	KindRemoveBar    Kind = "remove_bar"
 	KindTick         Kind = "tick"
 	KindValue        Kind = "value"
 	KindIncrement    Kind = "increment"
@@ -17,6 +19,8 @@ const (
 )
 
 type Event struct {
+	Bar        string
+	BarIndex   *int
 	Kind       Kind
 	Amount     float64
 	Value      float64

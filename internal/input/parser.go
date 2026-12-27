@@ -1,8 +1,6 @@
 package input
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -12,6 +10,37 @@ import (
 
 func ParseLine(mode config.InputMode, line string) (Event, error) {
 	trimmed := strings.TrimSpace(line)
+	command, rest, _ := strings.Cut(trimmed, " ")
+	if command == "@bar" || command == "@bar-index" {
+		name, body, ok := strings.Cut(strings.TrimSpace(rest), " ")
+		if !ok || strings.TrimSpace(body) == "" {
+			return Event{}, fmt.Errorf("expected @bar NAME EVENT")
+		}
+		if err := config.ValidateBarName(name); err != nil {
+			return Event{}, err
+		}
+		event, err := parseEvent(mode, strings.TrimSpace(body))
+		if err != nil {
+			return Event{}, err
+		}
+		if event.Bar != "" || event.BarIndex != nil || event.Kind == KindOnComplete {
+			return Event{}, fmt.Errorf("@bar requires an untargeted progress event")
+		}
+		if command == "@bar-index" {
+			index, err := strconv.Atoi(name)
+			if err != nil || index < 0 {
+				return Event{}, fmt.Errorf("invalid bar index %q", name)
+			}
+			event.BarIndex = &index
+		} else {
+			event.Bar = name
+		}
+		return event, nil
+	}
+	return parseEvent(mode, trimmed)
+}
+
+func parseEvent(mode config.InputMode, trimmed string) (Event, error) {
 	if trimmed == "" {
 		return Event{}, nil
 	}
@@ -45,6 +74,17 @@ func parseControlLine(line string) (Event, error) {
 	rest := strings.TrimSpace(strings.TrimPrefix(line, fields[0]))
 
 	switch command {
+	case "add-bar":
+		b, err := config.ParseBar(rest)
+		if err != nil {
+			return Event{}, err
+		}
+		return Event{Kind: KindAddBar, Bar: b.Name, Phases: b.Phases}, nil
+	case "remove-bar":
+		if err := config.ValidateBarName(rest); err != nil {
+			return Event{}, err
+		}
+		return Event{Kind: KindRemoveBar, Bar: rest}, nil
 	case "tick":
 		if rest == "" {
 			return Event{Kind: KindTick, Amount: 1}, nil
@@ -133,6 +173,8 @@ func parseControlLine(line string) (Event, error) {
 }
 
 type jsonEvent struct {
+	Bar       *string           `json:"bar"`
+	BarIndex  *int              `json:"bar_index"`
 	Command   string            `json:"command"`
 	Type      string            `json:"type"`
 	Amount    float64           `json:"amount"`
@@ -150,11 +192,33 @@ type jsonEvent struct {
 
 func parseJSONEvent(line string) (Event, error) {
 	var payload jsonEvent
-	decoder := json.NewDecoder(bytes.NewReader([]byte(line)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil {
+	if err := decodeStrict([]byte(line), &payload); err != nil {
 		return Event{}, fmt.Errorf("parse json event: %w", err)
 	}
+	event, err := payload.event()
+	if err != nil {
+		return Event{}, err
+	}
+	if payload.BarIndex != nil {
+		if *payload.BarIndex < 0 || payload.Bar != nil || event.Kind == KindOnComplete || event.Kind == KindAddBar || event.Kind == KindRemoveBar {
+			return Event{}, fmt.Errorf("bar_index requires a nonnegative index and an untargeted progress event")
+		}
+		event.BarIndex = payload.BarIndex
+	} else if payload.Bar != nil {
+		if err := config.ValidateBarName(*payload.Bar); err != nil {
+			return Event{}, err
+		}
+		if event.Kind == KindOnComplete {
+			return Event{}, fmt.Errorf("on_complete applies to all bars")
+		}
+		event.Bar = *payload.Bar
+	} else if event.Kind == KindAddBar || event.Kind == KindRemoveBar {
+		return Event{}, fmt.Errorf("%s requires a bar name", event.Kind)
+	}
+	return event, nil
+}
+
+func (payload jsonEvent) event() (Event, error) {
 	if payload.Phase != "" {
 		switch payload.Type {
 		case string(KindValue), string(KindTick), string(KindSubphase), string(KindSetSubphases):
@@ -208,8 +272,13 @@ func parseJSONEvent(line string) (Event, error) {
 		return Event{Kind: KindLabel, Label: payload.Label}, nil
 	case string(KindMeta):
 		return Event{Kind: KindMeta, Meta: payload.Meta}, nil
-	case string(KindReset):
-		evt := Event{Kind: KindReset, Total: payload.Total}
+	case string(KindRemoveBar):
+		return Event{Kind: KindRemoveBar}, nil
+	case string(KindReset), string(KindAddBar):
+		if payload.Type == string(KindAddBar) && payload.Total < 0 {
+			return Event{}, fmt.Errorf("bar total cannot be negative")
+		}
+		evt := Event{Kind: Kind(payload.Type), Total: payload.Total}
 		if payload.Phases != nil {
 			evt.Phases = payload.Phases.Names
 			evt.PhaseSubphases = payload.Phases.Subphases

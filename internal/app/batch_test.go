@@ -30,8 +30,8 @@ func TestBatchAcknowledgesAppliedStateBeforeCompletionHooks(t *testing.T) {
 		return nil
 	}})
 	m = updated.(Model)
-	if !ack || m.state.Value != 2 || m.state.CurrentPhase() != "test" {
-		t.Fatalf("batch not acknowledged/applied: ack=%v state=%+v", ack, m.state)
+	if !ack || m.bars[0].state.Value != 2 || m.bars[0].state.CurrentPhase() != "test" {
+		t.Fatalf("batch not acknowledged/applied: ack=%v state=%+v", ack, m.bars[0].state)
 	}
 	select {
 	case <-done:

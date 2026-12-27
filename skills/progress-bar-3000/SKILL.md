@@ -1,6 +1,6 @@
 ---
 name: progress-bar-3000
-description: use for multi-step or long-running agent tasks with known milestones, such as builds, deployments and batch jobs, when a live terminal progress bar is useful. start a two-row tmux pane in one call, send acknowledged progress and phase/subphase events, and close the owned pane automatically on completion.
+description: use for multi-step or long-running agent tasks with known milestones, such as builds, deployments and batch jobs, when a live terminal progress bar is useful. start a tmux pane with one or more bars in one call, send acknowledged progress and phase/subphase events, and close the owned pane automatically on completion.
 ---
 
 # progress-bar-3000
@@ -52,10 +52,14 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 
 | helper flag | default | purpose |
 |---|---|---|
-| `tmux-start --phases a,b,c` | required | comma-separated, nonempty names |
+| `tmux-start --bar NAME[=a,b]` | single `main` | repeat for independent named bars |
+| `tmux-start --complete-on NAME` | all bars | select the bar that triggers cleanup |
+| `tmux-start --detail-format TEMPLATE` | `%{phases}` | repeat for additional rows, empty for compact mode |
+| `send --bar NAME` / `send --bar-index N` | unset | select a bar for the entire batch |
+| `tmux-start --phases a,b,c` | required without `--bar` | comma-separated, nonempty names |
 | `tmux-start --total N` | phase count | positive work total |
 | `tmux-start --width full` | `full` | full, automatic `0`, or positive columns |
-| `tmux-start --format TEMPLATE` | `%p %{percent}` | nonempty single-line first row, e.g. `%p %{percent:2:7}`. the second row stays `%{phases}`. |
+| `tmux-start --format TEMPLATE` | `%p %{percent}` | nonempty single-line first row, e.g. `%p %{percent:2:7}`. the default second row is `%{phases}`. |
 | `tmux-start --auto-close` | `true` | remove its socket directory and pane on completion; `--auto-close=false` disables this |
 | `tmux-start --clear-border-format` | `false` | empty only the new pane's `pane-border-format`; the border line remains |
 | `tmux-start --output json` | `json` | json handles or `shell` assignments |
@@ -67,11 +71,42 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 ## mandatory agent rules
 
 1. advance only on completed work and change phase at transitions, including tests and review. during long phases, use meaningful fractional steps or visible subphases. never manufacture progress on a timer. explain genuine waits. 100% means the declared task or batch really finished.
-2. use `tmux-start` when the plan is known. it sends `@set-phases` before any other event, sets total/value, selects the first phase, registers cleanup, and verifies the initial two-row frame. `@set-phases` resets progress; do not resend it at each milestone.
+2. use `tmux-start` when the plan is known. for a single bar it sends `@set-phases` before any other event, sets total/value, selects the first phase, registers cleanup, and verifies the initial two-row frame. `@set-phases` resets progress; do not resend it at each milestone.
 3. require `send` to exit zero. zero confirms the renderer applied every event in the batch. missing/refused sockets, rejected events, and missing/invalid acknowledgements exit nonzero. after a timeout or lost reply, events may already have applied: do not blindly retry `@tick` or other non-idempotent batches. inspect the saved pane before deciding how to recover.
 4. a successful acknowledgement confirms state application, not a rendered pixel or successful cleanup command. bootstrap checks the initial frame; capture the exact saved pane when diagnosing display problems, rather than after every successful update. after final completion, verify the saved pane is absent. do not create extra panes to repair a stalled one.
-5. keep the display to a bar plus one phase row, exactly two rows high. use full width in the parent pane's viewport and show phase information only once. when a plan genuinely cannot be known, manually start with `--detail=phase` instead of `--detail-format '%{phases}'`; this displays a name but does not create a plan.
+5. by default use one bar plus one phase row, two rows high per bar. use full width in the parent pane's viewport and show phase information only once. when a plan genuinely cannot be known, manually start with `--detail=phase` instead of `--detail-format '%{phases}'`; this displays a name but does not create a plan.
 6. clean up every pane you create. bootstrap does so on successful completion and rolls back failed startup. if task work fails below 100%, remove only the recorded owned pane and its private socket directory; never fake completion to trigger cleanup. verify ownership using the saved handles, never kill processes by name.
+
+## named bars in one pane
+
+use a current checkout build for multiple independent jobs. use the usual
+single bar for one job. with named bars, declare each plan at startup instead
+of passing `--phases`. the pane defaults to two rows per bar. the same
+`--format` and `--detail-format` templates repeat for every bar. for a compact
+layout use `--format '%{bar} %p %{percent:2:7} %{phase}' --detail-format ''`.
+
+```sh
+progress-bar-3000 tmux-start --bar run=prepare,process,review --bar worker=load,play --complete-on run
+```
+
+save the returned handles as usual. use the actual socket path in place of
+`"$sock"`. after completed work, these examples target the same worker.
+
+```sh
+progress-bar-3000 send --socket-path "$sock" --bar worker '@reset' '@set-total 85' '@label 2026-12-06 56/92 move'
+progress-bar-3000 send --socket-path "$sock" --bar-index 1 '@value 10' '@phase-name play'
+```
+
+- names are unique. indices start at zero and shift on removal, so prefer
+  names for concurrent producers. use `%{bar}` and `%{bar-index}` in templates.
+- use `@add-bar NAME=phase1,phase2` and `@remove-bar NAME` to change the set.
+  tmux resizes the same owned pane. a legacy bar keeps the name `main`.
+- for mixed batches, prefix individual updates with `@bar NAME` or
+  `@bar-index N`, or include JSON `bar` or `bar_index`. a missing or ambiguous
+  target rejects the batch. a reset only affects the targeted bar.
+- by default all active bars must finish. with `--complete-on run`, only
+  run completion closes the pane. leave it below 100% until the entire job
+  succeeds. the completion owner cannot be removed.
 
 ## running inside tmux
 
@@ -137,7 +172,7 @@ these examples assume `sock` is set in the same shell call; otherwise substitute
 
 ### subphases and combined updates
 
-one level of children appears after the current parent, such as `build [compile] › test › review`. `%{phase}` includes the child suffix and `%{subphase}` is the bare child name. keep the same two-row layout.
+one level of children appears after the current parent, such as `build [compile] › test › review`. `%{phase}` includes the child suffix and `%{subphase}` is the bare child name. keep the same layout per bar.
 
 ```sh
 progress-bar-3000 send --socket-path "$sock" '@phase-name build' '@set-subphases compile,link'
@@ -179,7 +214,7 @@ bootstrap's default hook removes its socket file, removes its private directory,
 
 retain the verified server socket alongside the returned pane handles for every manual cleanup or verification command; use `tmux -S "$tmux_socket" ...`. prefer the generated hook, which quotes and pins the exact socket. `--on-complete 'command'` configures a hook at renderer startup; json uses `{"type":"on_complete","command":"..."}`.
 
-hooks fire once when the actual value is at least a positive effective total, independent of rounding and animation. setting a hook after completion fires it immediately if none has fired. resets, including `@set-phases`, retain and re-arm the hook. replacing an already-fired hook does not re-arm it. a batch containing completion, reset and completion can queue multiple invocations; hooks start in event order after acknowledgement.
+hooks fire once when the actual value is at least a positive effective total, independent of rounding and animation. setting a hook after completion fires it immediately if none has fired. resets, including `@set-phases`, retain and re-arm the hook. replacing an already-fired hook does not re-arm it. a legacy single-bar batch containing completion, reset and completion can queue multiple invocations; hooks start in event order after acknowledgement.
 
 `--on-start 'command'` runs once when the renderer starts, after its socket is listening, and always finishes before any completion hook. it is flag-only. in a tmux pane the renderer inherits that pane's `TMUX_PANE`, so a manual split can style its own pane, e.g. `--on-start 'tmux -S "${TMUX%,*,*}" set-option -p -t "$TMUX_PANE" pane-border-format ""'`. `tmux-start --clear-border-format` does the same for bootstrapped panes.
 

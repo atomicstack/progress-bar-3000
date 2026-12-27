@@ -43,20 +43,3 @@ func applyRequest(ctx context.Context, mode config.InputMode, request input.Requ
 		return ctx.Err()
 	}
 }
-
-func (m *Model) applyEvent(evt input.Event, at time.Time) {
-	if evt.Kind == input.KindOnComplete {
-		m.cfg.OnComplete = evt.Command
-		return
-	}
-	if evt.Kind == input.KindReset {
-		m.completionFired = false
-	}
-	previousValue := m.state.Value
-	previousDisplay := m.state.DisplayValue
-	m.state.Apply(evt, at)
-	m.recordAnimationEvent(evt, at, previousValue)
-	if affectsProgressValue(evt.Kind) && evt.Kind != input.KindReset {
-		m.state.DisplayValue = previousDisplay
-	}
-}

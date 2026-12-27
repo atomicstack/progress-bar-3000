@@ -14,7 +14,7 @@ import (
 
 func animationModel() Model {
 	m := NewModel(config.Config{Format: "%p", Style: config.StyleGranular, ColorMode: config.ColorModeTrueColor, BackgroundStyle: config.BackgroundStyleSpace, GradientStart: "#ff70d2", GradientEnd: "#00d8ff", Width: 60, FPS: 30, Lerp: 1}, progress.State{Total: 100, Value: 40, DisplayValue: 40, Phases: []string{"build", "test"}})
-	m.state.PhaseIndex = 0
+	m.bars[0].state.PhaseIndex = 0
 	return m
 }
 
@@ -101,20 +101,20 @@ func TestEventAnimationLifecycle(t *testing.T) {
 		m = animationUpdate(m, eventMsg{Event: evt, Now: when})
 	}
 	apply(`{"type":"value","value":60,"phase":"test"}`, at)
-	if m.animations.rippleAt != at {
+	if m.bars[0].animations.rippleAt != at {
 		t.Fatal("combined update did not trigger ripple")
 	}
-	firstStrength := m.animations.rippleStrength
+	firstStrength := m.bars[0].animations.rippleStrength
 	apply(`{"type":"value","value":60,"phase":"test"}`, at.Add(time.Second))
-	if m.animations.rippleAt != at {
+	if m.bars[0].animations.rippleAt != at {
 		t.Fatal("duplicate update restarted effects")
 	}
 	apply(`{"type":"value","value":61,"phase":"test"}`, at.Add(2*time.Second))
-	if m.animations.rippleAt != at.Add(2*time.Second) || m.animations.rippleStrength >= firstStrength {
+	if m.bars[0].animations.rippleAt != at.Add(2*time.Second) || m.bars[0].animations.rippleStrength >= firstStrength {
 		t.Fatal("newest smaller milestone did not replace the ripple with lower intensity")
 	}
 	apply("@reset", at.Add(3*time.Second))
-	if m.animations != (animationEvents{}) {
+	if m.bars[0].animations != (animationEvents{}) {
 		t.Fatal("reset retained stale effects")
 	}
 }
@@ -145,7 +145,7 @@ func TestBatchAnimationsMatchRawEventsAndDoNotDelayCompletion(t *testing.T) {
 		ack = true
 		return nil
 	}})
-	if !ack || m.animations.rippleAt != at {
+	if !ack || m.bars[0].animations.rippleAt != at {
 		t.Fatal("batch effects or acknowledgement missing")
 	}
 	if err := m.hooks.wait(); err != nil {
@@ -154,7 +154,7 @@ func TestBatchAnimationsMatchRawEventsAndDoNotDelayCompletion(t *testing.T) {
 	if output.String() != "done" {
 		t.Fatal("completion was deferred until animation finished")
 	}
-	if m.state.Value != 100 {
+	if m.bars[0].state.Value != 100 {
 		t.Fatal("animation changed final progress")
 	}
 }

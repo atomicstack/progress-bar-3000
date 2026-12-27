@@ -31,13 +31,21 @@ type errMsg struct {
 	Err error
 }
 
+type bar struct {
+	name         string
+	state        progress.State
+	animations   animationEvents
+	phasesOffset float64
+	phasesTarget int
+}
+
 type Model struct {
-	animations      animationEvents
+	bars            []bar
+	named           bool
 	hooks           *completionHooks
 	completionFired bool
 	cfg             config.Config
 	template        fmtx.Template
-	state           progress.State
 	detail          []config.DetailKey
 	detailFormats   []fmtx.Template
 	frame           int
@@ -52,11 +60,9 @@ type Model struct {
 	// that token's width prefix (0 = use the terminal width). phasesOffset
 	// lerps toward phasesTarget each frame so the strip slides rather than
 	// jumps when the current phase moves out of view.
-	hasPhases    bool
-	phasesWidth  int
-	phasesOffset float64
-	phasesTarget int
-	err          error
+	hasPhases   bool
+	phasesWidth int
+	err         error
 }
 
 const (
@@ -84,34 +90,47 @@ var detailRenderers = map[config.DetailKey]func(progress.State) string{
 
 func NewModel(cfg config.Config, initial progress.State) Model {
 	tpl, _ := fmtx.Parse(cfg.Format)
-	if len(initial.Phases) > 0 && initial.Value > 0 && initial.PhaseIndex == 0 {
-		index := int(math.Floor(initial.Value))
-		if index > 0 {
-			index--
-		}
-		if index >= len(initial.Phases) {
-			index = len(initial.Phases) - 1
-		}
-		initial.PhaseIndex = index
-	}
 	// Validate already ran, so any error here means programmer misuse.
 	detail, _ := config.ParseDetail(cfg.Detail)
 	detailFormats := make([]fmtx.Template, 0, len(cfg.DetailFormats))
 	for _, raw := range cfg.DetailFormats {
+		if raw == "" {
+			continue
+		}
 		t, _ := fmtx.Parse(raw)
 		detailFormats = append(detailFormats, t)
 	}
 	m := Model{
-		hooks:         &completionHooks{output: io.Discard},
-		cfg:           cfg,
-		template:      tpl,
-		state:         initial,
+		hooks:    &completionHooks{output: io.Discard},
+		cfg:      cfg,
+		template: tpl,
+
 		detail:        detail,
 		detailFormats: detailFormats,
 	}
+	if len(cfg.Bars) == 0 {
+		m.bars = []bar{{name: "main", state: initial}}
+	} else {
+		m.bars = make([]bar, 0, len(cfg.Bars))
+		for _, spec := range cfg.Bars {
+			state := progress.State{
+				Total: initial.Total, StartedAt: initial.StartedAt,
+				Value: initial.Value, DisplayValue: initial.DisplayValue,
+				Phases: spec.Phases,
+			}
+			m.bars = append(m.bars, bar{name: spec.Name, state: state})
+		}
+		m.enableNames()
+	}
+	for i := range m.bars {
+		state := &m.bars[i].state
+		if len(state.Phases) > 0 && state.Value > 0 && state.PhaseIndex == 0 {
+			state.PhaseIndex = min(len(state.Phases)-1, max(0, int(state.Value)-1))
+		}
+	}
 	// The first %{phases} token decides the scroll budget; any later
 	// occurrences share the same offset.
-	for _, t := range append([]fmtx.Template{tpl}, detailFormats...) {
+	for _, t := range append([]fmtx.Template{m.template}, m.detailFormats...) {
 		if width, ok := t.TokenWidth(phasesToken); ok {
 			m.hasPhases = true
 			m.phasesWidth = width
@@ -139,20 +158,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.termWidth = msg.Width
 		return m, nil
 	case eventMsg:
-		m.applyEvent(msg.Event, msg.Now)
-		m.runCompletionHook()
+		commands, err := m.applyEvents([]input.Event{msg.Event}, msg.Now)
+		if err != nil {
+			m.err = err
+			return m, tea.Quit
+		}
+		for _, command := range commands {
+			m.hooks.start(command)
+		}
 		return m, nil
 	case batchMsg:
-		var commands []string
-		for _, evt := range msg.Events {
-			m.applyEvent(evt, msg.Now)
-			if command := m.takeCompletionCommand(); command != "" {
-				commands = append(commands, command)
-			}
-		}
-		// the bounded reply write precedes hooks that may terminate this renderer.
+		commands, err := m.applyEvents(msg.Events, msg.Now)
+		// Reply before any hook can terminate the renderer.
 		if msg.Reply != nil {
-			_ = msg.Reply(nil)
+			_ = msg.Reply(err)
 		}
 		for _, command := range commands {
 			m.hooks.start(command)
@@ -168,20 +187,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// deterministic for tests that inject specific Now values.
 		m.elapsed = float64(msg.Now.UnixNano()) / 1e9
 		m.now = msg.Now
-		gap := m.state.Value - m.state.DisplayValue
-		if math.Abs(gap) < 0.001 {
-			m.state.DisplayValue = m.state.Value
-		} else {
-			m.state.DisplayValue += gap * m.cfg.Lerp
+		for i := range m.bars {
+			b := &m.bars[i]
+			gap := b.state.Value - b.state.DisplayValue
+			if math.Abs(gap) < 0.001 {
+				b.state.DisplayValue = b.state.Value
+			} else {
+				b.state.DisplayValue += gap * m.cfg.Lerp
+			}
+			m.advancePhasesOffset(b)
 		}
-		m.advancePhasesOffset()
 		m.runCompletionHook()
 		return m, nextFrameCmd(m.cfg.FPS)
 	case errMsg:
 		m.err = msg.Err
 		return m, tea.Quit
 	case doneMsg:
-		m.state.DisplayValue = m.state.Value
+		for i := range m.bars {
+			m.bars[i].state.DisplayValue = m.bars[i].state.Value
+		}
 		m.runCompletionHook()
 		return m, tea.Quit
 	default:
@@ -191,37 +215,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // advancePhasesOffset recomputes the strip's target offset for the current
 // state and lerps the displayed offset toward it, snapping once close.
-func (m *Model) advancePhasesOffset() {
+func (m *Model) advancePhasesOffset(b *bar) {
 	if !m.hasPhases {
 		return
 	}
 	width := phasesBudget(m.phasesWidth, m.termWidth)
-	_, target := render.RenderPhases(phasesOptions(m.cfg, m.state, m.elapsed, m.now, int(math.Round(m.phasesOffset)), width))
-	m.phasesTarget = target
-	gap := float64(target) - m.phasesOffset
+	_, target := render.RenderPhases(phasesOptions(m.cfg, b.state, m.elapsed, m.now, int(math.Round(b.phasesOffset)), width))
+	b.phasesTarget = target
+	gap := float64(target) - b.phasesOffset
 	if math.Abs(gap) < phasesSnapDistance {
-		m.phasesOffset = float64(target)
+		b.phasesOffset = float64(target)
 	} else {
-		m.phasesOffset += gap * m.cfg.Lerp
+		b.phasesOffset += gap * m.cfg.Lerp
 	}
 }
 
 func (m Model) View() tea.View {
-	resolver := resolver{
-		animations:   m.animations,
-		cfg:          m.cfg,
-		state:        m.state,
-		elapsed:      m.elapsed,
-		now:          m.now,
-		termWidth:    m.termWidth,
-		phasesOffset: int(math.Round(m.phasesOffset)),
-	}
-	rows := []string{renderTemplate(m.template, resolver)}
-	for _, k := range m.detail {
-		rows = append(rows, detailRenderers[k](m.state))
-	}
-	for _, t := range m.detailFormats {
-		rows = append(rows, renderTemplate(t, resolver))
+	rows := make([]string, 0, len(m.bars)*(1+len(m.detail)+len(m.detailFormats)))
+	for i := range m.bars {
+		b := &m.bars[i]
+		resolver := resolver{
+			barName:      b.name,
+			barIndex:     i,
+			animations:   b.animations,
+			cfg:          m.cfg,
+			state:        b.state,
+			elapsed:      m.elapsed,
+			now:          m.now,
+			termWidth:    m.termWidth,
+			phasesOffset: int(math.Round(b.phasesOffset)),
+		}
+		rows = append(rows, renderTemplate(m.template, resolver))
+		for _, k := range m.detail {
+			rows = append(rows, detailRenderers[k](b.state))
+		}
+		for _, t := range m.detailFormats {
+			rows = append(rows, renderTemplate(t, resolver))
+		}
 	}
 	// No trailing newline: a live frame must occupy exactly the rows it
 	// prints. Bubble Tea drops lines from the TOP when a frame is taller than
@@ -232,6 +262,8 @@ func (m Model) View() tea.View {
 }
 
 type resolver struct {
+	barName      string
+	barIndex     int
 	animations   animationEvents
 	cfg          config.Config
 	state        progress.State
@@ -243,6 +275,10 @@ type resolver struct {
 
 func (r resolver) Resolve(name string, width, precision int) string {
 	switch name {
+	case "bar":
+		return r.barName
+	case "bar-index":
+		return fmt.Sprint(r.barIndex)
 	case "progress", "bar-only":
 		barWidth := width
 		if barWidth == 0 {

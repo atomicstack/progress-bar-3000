@@ -66,9 +66,18 @@ func (m *Model) runCompletionHook() {
 }
 
 func (m *Model) takeCompletionCommand() string {
-	total := m.state.EffectiveTotal()
-	if m.completionFired || strings.TrimSpace(m.cfg.OnComplete) == "" || total <= 0 || !(m.state.Value >= float64(total)) {
+	if m.completionFired || strings.TrimSpace(m.cfg.OnComplete) == "" || len(m.bars) == 0 {
 		return ""
+	}
+	for i := range m.bars {
+		b := &m.bars[i]
+		if m.cfg.CompleteOn != "" && b.name != m.cfg.CompleteOn {
+			continue
+		}
+		total := b.state.EffectiveTotal()
+		if total <= 0 || !(b.state.Value >= float64(total)) {
+			return ""
+		}
 	}
 	m.completionFired = true
 	return m.cfg.OnComplete

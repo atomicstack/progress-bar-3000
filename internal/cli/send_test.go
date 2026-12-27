@@ -29,6 +29,30 @@ func TestSendRejectsNonJSONBeforeConnecting(t *testing.T) {
 	}
 }
 
+func TestSendNamedBar(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "pb3-cli-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "s.sock")
+	source, err := input.NewUnixSocketSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	got := make(chan string, 2)
+	go source.Run(t.Context(), func(line string) error { got <- line; return nil })
+	cmd := NewRootCommand(func(config.Config) error { return nil })
+	cmd.SetArgs([]string{"send", "--socket-path", path, "--bar", "api", "@tick", "@phase-name test"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if <-got != "@bar api @tick" || <-got != "@bar api @phase-name test" {
+		t.Fatal("missing targets")
+	}
+}
+
 func TestSendReadsStdinAndAcknowledges(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "pb3-cli-")
 	if err != nil {

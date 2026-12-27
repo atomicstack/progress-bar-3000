@@ -9,11 +9,14 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"progress-bar-3000/internal/config"
 	"progress-bar-3000/internal/input"
 )
 
 func newSendCommand() *cobra.Command {
 	var path string
+	var bar string
+	var index int
 	var jsonOnly bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
@@ -50,12 +53,30 @@ func newSendCommand() *cobra.Command {
 					}
 				}
 			}
+			if cmd.Flags().Changed("bar") {
+				if err := config.ValidateBarName(bar); err != nil {
+					return err
+				}
+				for i, line := range lines {
+					lines[i] = "@bar " + bar + " " + line
+				}
+			} else if cmd.Flags().Changed("bar-index") {
+				if index < 0 {
+					return fmt.Errorf("--bar-index must be nonnegative")
+				}
+				for i, line := range lines {
+					lines[i] = fmt.Sprintf("@bar-index %d %s", index, line)
+				}
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
 			return input.Send(ctx, path, lines)
 		},
 	}
 	cmd.Flags().StringVar(&path, "socket-path", "", "renderer unix socket path")
+	cmd.Flags().StringVar(&bar, "bar", "", "target one named bar for every event in this batch")
+	cmd.Flags().IntVar(&index, "bar-index", 0, "target a bar by current zero-based display index")
+	cmd.MarkFlagsMutuallyExclusive("bar", "bar-index")
 	cmd.Flags().BoolVar(&jsonOnly, "json", false, "require json event objects")
 	cmd.Flags().DurationVar(&timeout, "timeout", 3*time.Second, "maximum time to connect, send and receive acknowledgement")
 	return cmd

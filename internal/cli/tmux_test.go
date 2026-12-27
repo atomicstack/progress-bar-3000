@@ -224,6 +224,40 @@ func TestTmuxStartCustomFormat(t *testing.T) {
 	}
 }
 
+func TestNamedBarsTmux(t *testing.T) {
+	for _, tc := range []struct {
+		detail string
+		height string
+		frame  string
+	}{
+		{"%{phases}", "4", "api 0%\nbuild\nweb 0%\ndeploy\n"},
+		{"", "2", "api 0%\nweb 0%\n"},
+	} {
+		f := newFakeTmux(t)
+		deps := f.dependencies()
+		run := deps.run
+		deps.run = func(ctx context.Context, args ...string) (string, error) {
+			if slices.Contains(args, "#{pane_height}") {
+				return tc.height, nil
+			}
+			if slices.Contains(args, "capture-pane") {
+				return tc.frame, nil
+			}
+			return run(ctx, args...)
+		}
+		cmd := newTmuxStartCommandWith(deps)
+		cmd.SetOut(io.Discard)
+		cmd.SetArgs([]string{"--bar", "api=build,test", "--bar", "web=deploy", "--complete-on", "api", "--format", "%{bar} %p %{percent}", "--detail-format", tc.detail, "--timeout", "500ms"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		split := f.command("split-window")
+		if split[4] != tc.height || !strings.Contains(split[len(split)-1], "'--bar' 'web=deploy'") || !strings.Contains(split[len(split)-1], "'--complete-on' 'api'") {
+			t.Fatalf("split: %q", split)
+		}
+	}
+}
+
 func TestTmuxStartClearBorderFormat(t *testing.T) {
 	f := newFakeTmux(t)
 	cmd := newTmuxStartCommandWith(f.dependencies())
@@ -270,6 +304,12 @@ func TestTmuxStartValidationBeforeSplitting(t *testing.T) {
 		{"--phases", "build", "--format", "  "},
 		{"--phases", "build", "--format", "%p\n%{percent:2}"},
 		{"--phases", "build", "--format", "%p %{percent:x}"},
+		{"--phases", "build,\ntest"},
+		{"--bar", "run=build,\ntest"},
+		{"--bar", "api=test", "--bar", "api=deploy"},
+		{"--bar", "api=test", "--complete-on", "worker"},
+		{"--bar", "api=test", "--phases", "other"},
+		{"--bar", "api=test", "--detail-format", "%{label}\nfoo"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			f := newFakeTmux(t)

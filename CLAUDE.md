@@ -46,6 +46,12 @@ Top-down flow on every run:
 - `internal/format` — `pv`-style template parser shared by the renderer and `tmux-start --format`. bar and phase widths use prefixes like `%20{bar-only}`. numeric tokens accept decimal places and optional minimum columns, e.g. `%{percent:2:7}`, `%{value:2}`, `%{rate:1}`. preserve metadata keys such as `%{meta:key}` when handling suffixes. this package has no imports from elsewhere in the project.
 - `internal/render` — colour-profile detection and the bar-cell rasterisation (gradient, background style, animation tints). Decoupled from Bubble Tea.
 
+### named bars
+
+- `internal/app/bars.go` resolves every target in batch order before applying any events. the renderer owns a slice of bars, each with a separate `progress.State`, animation history and phase scroll offset. templates are shared. use `%{bar}` and `%{bar-index}` for identity.
+- `--complete-on NAME` chooses the sole completion owner. otherwise all active bars must finish. named runs evaluate the final batch state before acknowledging and starting the hook.
+- `tmux-start` passes the named plans and row templates to the renderer. when membership changes, `internal/cli/resize.go` verifies the tmux server, child pane and renderer PID before resizing. check the same row count at startup and on resize.
+
 ### Key invariants
 
 - **Format vs. detail must not duplicate.** The default `--format` includes `%{phase}`; `--detail=phase` and `--detail-format 'phase: ...'` also print the phase. Pick one home or you get duplication and (with short width reserves) inline truncation. The skill recipe drops `%{phase}` from the inline format.

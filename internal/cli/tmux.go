@@ -38,6 +38,11 @@ type tmuxDependencies struct {
 
 type tmuxStartOptions struct {
 	phases            string
+	barSpecs          []string
+	bars              []config.Bar
+	completeOn        string
+	details           []string
+	rowsPerBar        int
 	total             int
 	width             string
 	format            string
@@ -60,11 +65,14 @@ func newTmuxStartCommand() *cobra.Command {
 func newTmuxStartCommandWith(deps tmuxDependencies) *cobra.Command {
 	options := tmuxStartOptions{}
 	cmd := &cobra.Command{
-		Use: "tmux-start", Short: "start an initialized two-row tmux progress pane",
+		Use: "tmux-start", Short: "start an initialized tmux progress pane",
 		Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if deps.getenv("TMUX") == "" || deps.getenv("TMUX_PANE") == "" {
 				return fmt.Errorf("tmux-start requires TMUX and TMUX_PANE; run inside tmux")
+			}
+			if len(options.barSpecs) > 0 && !cmd.Flags().Changed("format") {
+				options.format = config.NamedFormat
 			}
 			phases, err := options.validate(cmd.Flags().Changed("total"))
 			if err != nil {
@@ -77,7 +85,11 @@ func newTmuxStartCommandWith(deps tmuxDependencies) *cobra.Command {
 			return startTmux(ctx, deps, options, phases, cmd.OutOrStdout())
 		},
 	}
-	cmd.Flags().StringVar(&options.phases, "phases", "", "required comma-separated phase names")
+	cmd.Flags().StringVar(&options.phases, "phases", "", "comma-separated phase names for a single bar")
+	cmd.Flags().StringArrayVar(&options.barSpecs, "bar", nil, "named bar with optional phases, e.g. api=build,test (repeatable)")
+	cmd.Flags().StringVar(&options.completeOn, "complete-on", "", "bar that triggers auto-close (default all bars)")
+	cmd.Flags().StringArrayVar(&options.details, "detail-format", []string{"%{phases}"}, "detail row per bar (repeatable, empty for compact layout)")
+	cmd.MarkFlagsMutuallyExclusive("bar", "phases")
 	cmd.Flags().IntVar(&options.total, "total", 0, "total steps (defaults to the number of phases)")
 	cmd.Flags().StringVar(&options.width, "width", "full", "bar width: full, 0 (90% automatic), or positive columns")
 	cmd.Flags().StringVar(&options.format, "format", "%p %{percent}", "single-line first row template, e.g. '%p %{percent:2:7}'")
@@ -89,24 +101,44 @@ func newTmuxStartCommandWith(deps tmuxDependencies) *cobra.Command {
 }
 
 func (options *tmuxStartOptions) validate(totalSet bool) ([]string, error) {
-	if strings.TrimSpace(options.phases) == "" {
-		return nil, fmt.Errorf("--phases is required")
-	}
-	if strings.ContainsAny(options.phases, "\r\n\x00") {
-		return nil, fmt.Errorf("--phases must contain single-line names")
-	}
-	phases := strings.Split(options.phases, ",")
-	for i := range phases {
-		phases[i] = strings.TrimSpace(phases[i])
-		if phases[i] == "" {
-			return nil, fmt.Errorf("--phases must not contain empty names")
+	var phases []string
+	if len(options.barSpecs) > 0 {
+		bars, err := config.ParseBars(options.barSpecs)
+		if err != nil {
+			return nil, err
+		}
+		options.bars = bars
+	} else {
+		if strings.TrimSpace(options.phases) == "" {
+			return nil, fmt.Errorf("--phases or --bar is required")
+		}
+		var err error
+		phases, err = config.ParsePhaseNames(options.phases)
+		if err != nil {
+			return nil, fmt.Errorf("--phases: %w", err)
+		}
+		if !totalSet {
+			options.total = len(phases)
 		}
 	}
-	if !totalSet {
-		options.total = len(phases)
+	if err := config.ValidateCompletionBar(options.bars, options.completeOn); err != nil {
+		return nil, err
 	}
-	if options.total <= 0 {
+	if totalSet && options.total <= 0 {
 		return nil, fmt.Errorf("--total must be positive")
+	}
+	options.rowsPerBar = 1
+	for _, detail := range options.details {
+		if detail == "" {
+			continue
+		}
+		if strings.ContainsAny(detail, "\r\n\x00") {
+			return nil, fmt.Errorf("--detail-format must be a single line")
+		}
+		if _, err := fmtx.Parse(detail); err != nil {
+			return nil, fmt.Errorf("--detail-format: %w", err)
+		}
+		options.rowsPerBar++
 	}
 	if _, _, err := config.ParseWidth(options.width); err != nil {
 		return nil, err
@@ -184,15 +216,24 @@ func startTmux(
 		return fmt.Errorf("create private socket directory: %w", err)
 	}
 	handles := tmuxHandles{Socket: filepath.Join(directory, "p.sock")}
-	renderer := "exec " + shellCommand(append([]string{executable}, []string{
+	args := []string{executable, "--tmux-resize",
 		"--socket-path", handles.Socket,
 		"--total", strconv.Itoa(options.total),
 		"--width", options.width,
 		"--style", "gradient-granular",
 		"--tint-animation=cycle",
 		"--format", options.format,
-		"--detail-format", "%{phases}",
-	}...))
+	}
+	for _, detail := range options.details {
+		args = append(args, "--detail-format", detail)
+	}
+	for _, spec := range options.barSpecs {
+		args = append(args, "--bar", spec)
+	}
+	if options.completeOn != "" {
+		args = append(args, "--complete-on", options.completeOn)
+	}
+	renderer := "exec " + shellCommand(args)
 	defer func() {
 		if err == nil {
 			return
@@ -219,7 +260,7 @@ func startTmux(
 	}()
 	// Keep the pane target even when the user changes the active window meanwhile.
 	split, splitErr := deps.run(ctx,
-		"split-window", "-d", "-v", "-l", "2", "-t", ownPane,
+		"split-window", "-d", "-v", "-l", strconv.Itoa(options.height()), "-t", ownPane,
 		"-P", "-F", "#{pane_id}\t#{pane_pid}\t#{window_id}", renderer,
 	)
 	if splitErr != nil {
@@ -246,11 +287,14 @@ func startTmux(
 	if err := waitForSocket(ctx, handles.Socket); err != nil {
 		return err
 	}
-	events := []string{
-		"@set-phases " + strings.Join(phases, ","),
-		"@set-total " + strconv.Itoa(options.total),
-		"@value 0",
-		"@phase-name " + phases[0],
+	events := []string{"@bar-index 0 @phase 0"}
+	if len(phases) > 0 {
+		events = []string{
+			"@set-phases " + strings.Join(phases, ","),
+			"@set-total " + strconv.Itoa(options.total),
+			"@value 0",
+			"@phase-name " + phases[0],
+		}
 	}
 	if options.autoClose {
 		hook := "rm -f -- " + shellQuote(handles.Socket) + "; rmdir -- " + shellQuote(directory) +
@@ -260,7 +304,7 @@ func startTmux(
 	if err := deps.send(ctx, handles.Socket, events); err != nil {
 		return fmt.Errorf("initialize progress pane: %w", err)
 	}
-	if err := waitForTmuxFrame(ctx, deps, handles.Pane, options.expectPercent); err != nil {
+	if err := waitForTmuxFrame(ctx, deps, handles.Pane, options); err != nil {
 		return err
 	}
 	if options.output == "shell" {
@@ -318,13 +362,13 @@ func waitForSocket(ctx context.Context, path string) error {
 	}
 }
 
-func waitForTmuxFrame(ctx context.Context, deps tmuxDependencies, pane string, expectPercent bool) error {
+func waitForTmuxFrame(ctx context.Context, deps tmuxDependencies, pane string, options tmuxStartOptions) error {
 	height, err := deps.run(ctx, "display-message", "-p", "-t", pane, "#{pane_height}")
 	if err != nil {
 		return fmt.Errorf("inspect progress pane height: %w", err)
 	}
-	if strings.TrimSpace(height) != "2" {
-		return fmt.Errorf("progress pane must be exactly 2 rows; got %q", strings.TrimSpace(height))
+	if strings.TrimSpace(height) != strconv.Itoa(options.height()) {
+		return fmt.Errorf("progress pane must be exactly %d rows; got %q", options.height(), strings.TrimSpace(height))
 	}
 	for {
 		frame, err := deps.run(ctx, "capture-pane", "-p", "-t", pane)
@@ -332,8 +376,7 @@ func waitForTmuxFrame(ctx context.Context, deps tmuxDependencies, pane string, e
 			return fmt.Errorf("capture initial progress frame: %w", err)
 		}
 		rows := strings.Split(strings.TrimSuffix(frame, "\n"), "\n")
-		// A bar alone can be entirely spaces at zero. The phase row confirms initialization.
-		if len(rows) == 2 && (!expectPercent || strings.Contains(rows[0], "%")) && strings.TrimSpace(rows[1]) != "" {
+		if options.frameReady(rows) {
 			return nil
 		}
 		if err := waitTmuxPoll(ctx); err != nil {
@@ -407,4 +450,30 @@ func shellCommand(args []string) string {
 		quoted[i] = shellQuote(arg)
 	}
 	return strings.Join(quoted, " ")
+}
+
+func (o tmuxStartOptions) height() int { return max(1, len(o.bars)) * o.rowsPerBar }
+
+func (o tmuxStartOptions) frameReady(rows []string) bool {
+	if len(rows) != o.height() {
+		return false
+	}
+	for i := range max(1, len(o.bars)) {
+		row := i * o.rowsPerBar
+		if o.expectPercent && !strings.Contains(rows[row], "%") {
+			return false
+		}
+		// A label, empty plan, or unfilled bar can legitimately start blank.
+		hasPlan := len(o.bars) == 0 || len(o.bars[i].Phases) > 0
+		for _, detail := range o.details {
+			if detail == "" {
+				continue
+			}
+			row++
+			if hasPlan && detail == "%{phases}" && strings.TrimSpace(rows[row]) == "" {
+				return false
+			}
+		}
+	}
+	return true
 }

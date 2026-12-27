@@ -120,6 +120,9 @@ func ParseDetail(s string) ([]DetailKey, error) {
 }
 
 type Config struct {
+	Bars            []Bar
+	CompleteOn      string
+	ResizePane      func(rows int) error
 	Total           int
 	Current         int
 	InputMode       InputMode
@@ -147,6 +150,12 @@ type Config struct {
 }
 
 func (c Config) Validate() error {
+	if err := ValidateCompletionBar(c.Bars, c.CompleteOn); err != nil {
+		return err
+	}
+	if len(c.Bars) > 0 && (c.PhaseFile != "" || c.Phase != "") {
+		return fmt.Errorf("use --bar NAME=phases or a targeted reset instead of --phase or --phase-file with named bars")
+	}
 	switch c.InputMode {
 	case InputModeAuto, InputModeLines, InputModeValue, InputModeJSON, InputModeControl:
 	default:

@@ -1,6 +1,6 @@
 # claude code mod
 
-a claude code mod that drives the `progress-bar-3000` renderer in a two-row
+a claude code mod that drives the `progress-bar-3000` renderer in a dedicated
 tmux pane split below claude's own pane. for claude code it replaces the
 skill: the model calls one tool instead of composing shell commands, and the
 mod looks after the pane from start to finish. other agents, such as codex,
@@ -25,6 +25,12 @@ costs the prompt's ui thread nothing.
 - every other batch goes through `progress-bar-3000 send --socket-path ...`.
   that command exits zero only once the renderer has applied the whole batch.
   if the renderer rejects a batch, the model gets the renderer's error.
+- with a current checkout build, add a worker after the opening plan using
+  `@add-bar worker=load,play`. target updates with `@bar main @tick` or
+  `@bar worker @value 1`. remove the worker with `@remove-bar worker`.
+  the mod uses the default completion rule, so all active bars must finish.
+  for a designated completion bar, use [named bars](../README.md#named-bars)
+  via `tmux-start --complete-on NAME` directly.
 - at 100%, the hook that `tmux-start` registered removes the socket directory
   and kills the pane. the next batch sees that the pane's pid no longer
   matches, and forgets the pane.

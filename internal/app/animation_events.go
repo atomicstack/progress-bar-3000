@@ -17,18 +17,18 @@ type animationEvents struct {
 	rippleStrength float64
 }
 
-func (m *Model) recordAnimationEvent(evt input.Event, at time.Time, previousValue float64) {
+func (m *Model) recordAnimationEvent(b *bar, evt input.Event, at time.Time, previousValue float64) {
 	if evt.Kind == input.KindReset {
-		m.animations = animationEvents{}
+		b.animations = animationEvents{}
 		return
 	}
 	if m.cfg.TintAnimation.Has(config.TintAnimationMilestoneRipple) && (evt.Kind == input.KindValue || evt.Kind == input.KindTick || evt.Kind == input.KindIncrement) {
-		total := m.state.EffectiveTotal()
-		before, after := clampPercent(previousValue, total), clampPercent(m.state.Value, total)
+		total := b.state.EffectiveTotal()
+		before, after := clampPercent(previousValue, total), clampPercent(b.state.Value, total)
 		if total > 0 && after > before {
-			m.animations.rippleAt = at
-			m.animations.rippleOrigin = after
-			m.animations.rippleStrength = math.Min(1, 0.3+2*(after-before))
+			b.animations.rippleAt = at
+			b.animations.rippleOrigin = after
+			b.animations.rippleStrength = math.Min(1, 0.3+2*(after-before))
 		}
 	}
 

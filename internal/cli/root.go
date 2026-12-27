@@ -33,6 +33,8 @@ func NewRootCommand(run func(config.Config) error) *cobra.Command {
 	}
 
 	backgroundRune := ""
+	var bars []string
+	var tmuxResize bool
 	width := "0"
 
 	cmd := &cobra.Command{
@@ -44,6 +46,16 @@ func NewRootCommand(run func(config.Config) error) *cobra.Command {
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var err error
+			cfg.Bars, err = config.ParseBars(bars)
+			if err != nil {
+				return err
+			}
+			if len(cfg.Bars) > 0 && !cmd.Flags().Changed("width") {
+				width = "full"
+			}
+			if len(cfg.Bars) > 0 && !cmd.Flags().Changed("format") {
+				cfg.Format = config.NamedFormat
+			}
 			cfg.TintAnimation, err = config.ParseTintAnimations(string(cfg.TintAnimation))
 			if err != nil {
 				return err
@@ -65,11 +77,17 @@ func NewRootCommand(run func(config.Config) error) *cobra.Command {
 				return err
 			}
 
+			if tmuxResize {
+				cfg.ResizePane = resizeOwnedPane
+			}
 			return run(cfg)
 		},
 	}
 
 	cmd.Flags().IntVar(&cfg.Total, "total", cfg.Total, "total steps")
+	cmd.Flags().BoolVar(&tmuxResize, "tmux-resize", false, "resize the renderer's own tmux pane when bars change")
+	_ = cmd.Flags().MarkHidden("tmux-resize")
+	cmd.Flags().StringArrayVar(&bars, "bar", nil, "named bar with optional phases, e.g. api=build,test (repeatable)")
 	cmd.Flags().IntVar(&cfg.Current, "current", cfg.Current, "current progress value")
 	cmd.Flags().StringVar((*string)(&cfg.InputMode), "input-mode", string(cfg.InputMode), "input mode")
 	cmd.Flags().StringVar(&cfg.Format, "format", cfg.Format, "row template, e.g. '%p %{percent:2:7}' for two decimal places in at least seven columns")
@@ -84,6 +102,7 @@ func NewRootCommand(run func(config.Config) error) *cobra.Command {
 	cmd.Flags().StringVar(&cfg.SocketPath, "socket-path", cfg.SocketPath, "unix socket path")
 	cmd.Flags().StringVar(&cfg.OnStart, "on-start", cfg.OnStart, "shell command to run once when the renderer starts")
 	cmd.Flags().StringVar(&cfg.OnComplete, "on-complete", cfg.OnComplete, "shell command to run once at 100% (reset re-arms it)")
+	cmd.Flags().StringVar(&cfg.CompleteOn, "complete-on", "", "bar that triggers completion (default all bars)")
 	cmd.Flags().StringVar(&width, "width", width, "bar width: full fits the viewport including other text; 0 = 90% of terminal width; positive integer = fixed columns")
 	cmd.Flags().StringVar(&cfg.Detail, "detail", cfg.Detail, "show extra line(s) below the bar: comma-separated list of label, phase, value, or all (bare --detail = all)")
 	cmd.Flags().Lookup("detail").NoOptDefVal = config.DetailAll

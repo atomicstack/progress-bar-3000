@@ -139,11 +139,11 @@ func TestModelTickLerpsDisplayValueTowardTarget(t *testing.T) {
 
 	next, _ := m.Update(frameMsg{Now: time.Unix(1, 0)})
 	updated := next.(Model)
-	if updated.state.DisplayValue <= 0 {
-		t.Fatalf("DisplayValue = %v, want > 0 after frame", updated.state.DisplayValue)
+	if updated.bars[0].state.DisplayValue <= 0 {
+		t.Fatalf("DisplayValue = %v, want > 0 after frame", updated.bars[0].state.DisplayValue)
 	}
-	if updated.state.DisplayValue >= updated.state.Value {
-		t.Fatalf("DisplayValue = %v, want it to lerp instead of snap", updated.state.DisplayValue)
+	if updated.bars[0].state.DisplayValue >= updated.bars[0].state.Value {
+		t.Fatalf("DisplayValue = %v, want it to lerp instead of snap", updated.bars[0].state.DisplayValue)
 	}
 }
 
@@ -220,8 +220,8 @@ func TestModelApplyEventUpdatesState(t *testing.T) {
 
 	next, _ := m.Update(eventMsg{Event: input.Event{Kind: input.KindTick, Amount: 1}, Now: time.Unix(1, 0)})
 	updated := next.(Model)
-	if updated.state.Value != 1 {
-		t.Fatalf("Value = %v, want 1", updated.state.Value)
+	if updated.bars[0].state.Value != 1 {
+		t.Fatalf("Value = %v, want 1", updated.bars[0].state.Value)
 	}
 }
 
@@ -443,14 +443,14 @@ func TestModelLerpsPhasesOffsetTowardTargetAndSnaps(t *testing.T) {
 	next, _ := m.Update(eventMsg{Event: input.Event{Kind: input.KindPhase, PhaseName: "hotel"}, Now: time.Unix(1, 0)})
 	next, _ = next.(Model).Update(frameMsg{Now: time.Unix(1, 0)})
 	after := next.(Model)
-	if after.phasesTarget <= 0 {
-		t.Fatalf("phasesTarget = %d, want > 0 after jumping to the last phase", after.phasesTarget)
+	if after.bars[0].phasesTarget <= 0 {
+		t.Fatalf("phasesTarget = %d, want > 0 after jumping to the last phase", after.bars[0].phasesTarget)
 	}
-	if after.phasesOffset <= 0 {
-		t.Fatalf("phasesOffset = %v, want > 0 after one frame", after.phasesOffset)
+	if after.bars[0].phasesOffset <= 0 {
+		t.Fatalf("phasesOffset = %v, want > 0 after one frame", after.bars[0].phasesOffset)
 	}
-	if after.phasesOffset >= float64(after.phasesTarget) {
-		t.Fatalf("phasesOffset = %v, want it to lerp toward %d instead of snapping", after.phasesOffset, after.phasesTarget)
+	if after.bars[0].phasesOffset >= float64(after.bars[0].phasesTarget) {
+		t.Fatalf("phasesOffset = %v, want it to lerp toward %d instead of snapping", after.bars[0].phasesOffset, after.bars[0].phasesTarget)
 	}
 
 	// Enough frames and it lands exactly on the target.
@@ -459,8 +459,8 @@ func TestModelLerpsPhasesOffsetTowardTargetAndSnaps(t *testing.T) {
 		model, _ = model.(Model).Update(frameMsg{Now: time.Unix(int64(2+i), 0)})
 	}
 	settled := model.(Model)
-	if settled.phasesOffset != float64(settled.phasesTarget) {
-		t.Fatalf("phasesOffset = %v, want to snap exactly onto %d", settled.phasesOffset, settled.phasesTarget)
+	if settled.bars[0].phasesOffset != float64(settled.bars[0].phasesTarget) {
+		t.Fatalf("phasesOffset = %v, want to snap exactly onto %d", settled.bars[0].phasesOffset, settled.bars[0].phasesTarget)
 	}
 	if got := firstLine(settled.View().Content); !strings.Contains(got, "[hotel]") {
 		t.Fatalf("View() = %q, want the current phase in view once settled", got)
