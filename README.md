@@ -446,7 +446,8 @@ strip slides when the plan is wider than the terminal.
 {
   printf '@set-total 1\n'
   for i in $(seq 1 20); do printf '@tick 0.05\n'; sleep 0.1; done
-} | ./progress-bar-3000 --bg-style custom --bg-char '·' --gradient-start '#ff7a00' --gradient-end '#ffe600'
+} | ./progress-bar-3000 --format '%p %{percent:2}' --detail-format '%{value:2}/%{total}' \
+    --bg-style custom --bg-char '·' --gradient-start '#ff7a00' --gradient-end '#ffe600'
 ```
 
 ### erase the bar when done
@@ -659,6 +660,8 @@ detail rows always show the true value; only the bar glyphs lag.
 | syntax | meaning |
 |---|---|
 | `%{name}` | insert the token `name`. |
+| `%{percent:2}`, `%{value:2}`, `%{rate:1}` | round to the specified number of decimal places (0–15), keeping trailing zeros. |
+| `%{percent:2:7}` | the second number sets a minimum width (0–1024 columns) for `percent`, `value`, or `rate`. left padding includes room for the `%` or `/s` suffix. longer numbers expand to fit. |
 | `%20{name}` | insert the token with an explicit width. bar and phase-strip tokens honour the width. |
 | `%p`, `%t`, `%e` | single-letter aliases for `progress`, `timer`, `eta`. |
 | `%%` | a literal `%`. |
@@ -673,15 +676,15 @@ mistakes fail before the bar draws.
 | token | renders as |
 |---|---|
 | `%p`, `%{progress}`, `%{bar-only}` | the bar. width comes from the prefix, then a positive `--width`, otherwise 90% of terminal columns. `--width full` instead fits bars and surrounding text within each template row. before terminal dimensions arrive, assumes 80 columns (a 72-column automatic bar). with numeric widths, surrounding text is additional. |
-| `%{percent}` | `NN%`, rounded to an integer. |
+| `%{percent}` | percentage including the `%` sign. defaults to whole numbers. `%{percent:2}` shows `33.33%` at one third and `50.00%` at halfway. |
 | `%{phase}` | current phase with its active child, e.g. `build [link]`; empty if no plan. |
 | `%{subphase}` | active child name without brackets; empty if the current parent has no children. |
 | `%{phase-index}` | current phase number, 1-based. |
 | `%{phase-count}` | number of phases in the plan. |
 | `%{label}` | the last `@label` text. |
-| `%{value}` | current value, rounded to an integer. |
+| `%{value}` | current value, rounded to an integer by default. `%{value:2}` shows `1.25` for `@value 1.25`. |
 | `%{total}` | the effective total (see [Progress semantics](#progress-semantics)). |
-| `%{rate}` | units per second, two decimals, with a `/s` suffix. |
+| `%{rate}` | units per second, two decimals by default, with a `/s` suffix. `%{rate:1}` shows e.g. `12.3/s`. |
 | `%e`, `%{eta}` | estimated time remaining as a go duration, for example `1m12s`. |
 | `%t`, `%{timer}` | elapsed time since the renderer started or the last reset, truncated to whole seconds, for example `1m5s`. |
 | `%{phases}` | the whole phase plan as a strip with the current phase highlighted. see [Phase strip](#phase-strip). |
@@ -692,10 +695,20 @@ mistakes fail before the bar draws.
 
 ```bash
 --format '%p %{percent}'                                  # bar and percent only
+--format '%p %{percent:2}' --detail-format '%{value:2}/%{total}'
+--format '%p %{percent:2:7} %{rate:1:8}'                 # align both numbers
 --format '%{phase} %30{progress} %{value}/%{total}'       # fixed 30-column bar
 --format '[%{phase-index}/%{phase-count}] %p %{percent}'  # step counter prefix
 --format '%p %{percent} %%'                               # literal percent sign after the number
 ```
+
+with `--width full`, `%{percent:2:7}` reserves enough space for `100.00%`
+so the bar stays the same length as the percentage grows. for example,
+`[%{percent:2:7}]` displays `[  5.00%]`, `[ 50.00%]`, then `[100.00%]`.
+
+precision applies to each token independently. it only changes the text.
+the bar and completion hooks still use the underlying progress, even if
+rounding displays `100.00%` just before the work finishes.
 
 the default format includes `%{phase}`. if you also enable `--detail=phase`,
 the phase is printed twice. pick one home for it.
@@ -881,12 +894,19 @@ the command prints json handles: `pane`, `socket`, `pid`, and `window`. retain t
 | `--phases a,b,c` | required | nonempty comma-separated phase names |
 | `--total N` | phase count | positive work total |
 | `--width WIDTH` | `full` | full viewport row, automatic `0`, or positive columns |
+| `--format TEMPLATE` | `%p %{percent}` | nonempty single-line [first row template](#format-templates). the second row always shows `%{phases}`. |
 | `--auto-close` | `true` | remove the private socket directory and exact pane at completion; use `--auto-close=false` to manage cleanup yourself |
 | `--clear-border-format` | `false` | set the new pane's `pane-border-format` to an empty string; the border line itself remains |
 | `--output FORMAT` | `json` | `json` or `shell` |
 | `--timeout DURATION` | `10s` | maximum startup time |
 
-bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it validates the inherited server pid and pins all tmux operations and the completion hook to the socket from `TMUX` with `-S`; malformed context or a replacement server fails before splitting. pane ids are server-local, so a pane id alone must never be used to reconstruct the server context. it uses that pane directly as `-t` in a single `tmux -S <verified-server-socket> split-window -d -v -l 2` invocation which also starts the renderer command, then verifies the new pane belongs to the same window. it sets `gradient-granular`, cycling tint, `%p %{percent}`, and one `%{phases}` detail row. with `--clear-border-format` it also empties only its own pane's border format string with `tmux -S <verified-server-socket> set-option -p -t <pane> pane-border-format ""`; by default the border is left alone.
+for two decimal places and a stable percentage width, set the format at startup.
+
+```sh
+./progress-bar-3000 tmux-start --phases build,test,review --format '%p %{percent:2:7}'
+```
+
+bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it validates the inherited server pid and pins all tmux operations and the completion hook to the socket from `TMUX` with `-S`; malformed context or a replacement server fails before splitting. pane ids are server-local, so a pane id alone must never be used to reconstruct the server context. it uses that pane directly as `-t` in a single `tmux -S <verified-server-socket> split-window -d -v -l 2` invocation which also starts the renderer command, then verifies the new pane belongs to the same window. it sets `gradient-granular`, cycling tint, and one `%{phases}` detail row. with `--clear-border-format` it also empties only its own pane's border format string with `tmux -S <verified-server-socket> set-option -p -t <pane> pane-border-format ""`; by default the border is left alone.
 
 if the parent pane is missing, the agent may have inherited stale tmux variables after a pane closed or the server restarted. tmux can return an empty window id with exit zero; older binaries report `tmux returned an invalid parent window id ""`. refresh both `TMUX` and `TMUX_PANE` from the intended live pane in the agent/tool host's environment before retrying. do not substitute an arbitrary active pane. the [skill's recovery instructions](skills/progress-bar-3000/SKILL.md#stale-tmux-environment) include read-only diagnostic commands.
 

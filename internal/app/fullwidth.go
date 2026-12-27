@@ -41,9 +41,9 @@ type fullWidthResolver struct {
 	bars      int
 }
 
-func (r *fullWidthResolver) Resolve(name string, width int) string {
+func (r *fullWidthResolver) Resolve(name string, width, precision int) string {
 	if width > 0 || (name != "progress" && name != "bar-only") {
-		return r.resolver.Resolve(name, width)
+		return r.resolver.Resolve(name, width, precision)
 	}
 	if r.measure {
 		r.bars++
@@ -57,6 +57,6 @@ func (r *fullWidthResolver) Resolve(name string, width int) string {
 	}
 	// Custom background glyphs may occupy two cells. Keep each allocated bar
 	// within its display-column budget and preserve the text that follows it.
-	bar := ansi.Truncate(r.resolver.Resolve(name, columns), columns, "")
+	bar := ansi.Truncate(r.resolver.Resolve(name, columns, precision), columns, "")
 	return bar + strings.Repeat(" ", max(0, columns-ansi.StringWidth(bar)))
 }

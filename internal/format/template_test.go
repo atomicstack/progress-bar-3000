@@ -7,7 +7,7 @@ type recordingResolver struct {
 	values map[string]string
 }
 
-func (r *recordingResolver) Resolve(name string, width int) string {
+func (r *recordingResolver) Resolve(name string, width, precision int) string {
 	if r.widths != nil {
 		r.widths[name] = width
 	}
@@ -76,6 +76,15 @@ func TestTemplateParseRejectsMalformedTemplates(t *testing.T) {
 		{name: "open brace", in: "%{"},
 		{name: "invalid alias", in: "%8x"},
 		{name: "empty braced token", in: "%{}"},
+		{name: "missing precision", in: "%{percent:}"},
+		{name: "negative precision", in: "%{percent:-1}"},
+		{name: "excessive precision", in: "%{value:16}"},
+		{name: "non-numeric precision", in: "%{percent:2f}"},
+		{name: "missing minimum width", in: "%{percent:2:}"},
+		{name: "negative minimum width", in: "%{value:2:-1}"},
+		{name: "excessive minimum width", in: "%{rate:0:1025}"},
+		{name: "too many options", in: "%{percent:2:3:4}"},
+		{name: "invalid rate precision", in: "%{rate:x}"},
 	}
 
 	for _, tt := range tests {

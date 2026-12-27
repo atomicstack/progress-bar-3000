@@ -47,6 +47,16 @@ func TestFullWidthFitsRenderedRow(t *testing.T) {
 	}
 }
 
+func TestFullWidthReservesFractionalPercent(t *testing.T) {
+	m := barWidthModel("%p|%{percent:2:7}", 0)
+	m.cfg.WidthFull = true
+	m.termWidth = 20
+	got := m.View().Content
+	if ansi.StringWidth(got) != 20 || !strings.HasSuffix(got, "| 50.00%") {
+		t.Fatalf("expected 20 columns ending in 50.00%%, got %q", got)
+	}
+}
+
 func TestFullWidthMeasuresColoredWideBackground(t *testing.T) {
 	m := barWidthModel("%p %{percent}", 0)
 	m.cfg.WidthFull = true

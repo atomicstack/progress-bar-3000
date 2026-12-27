@@ -198,6 +198,32 @@ func TestTmuxStartBootstrap(t *testing.T) {
 	}
 }
 
+func TestTmuxStartCustomFormat(t *testing.T) {
+	for _, format := range []string{"%p %{percent:2:7}", "%p item's rate %{rate:1}"} {
+		t.Run(format, func(t *testing.T) {
+			f := newFakeTmux(t)
+			deps := f.dependencies()
+			run := deps.run
+			deps.run = func(ctx context.Context, args ...string) (string, error) {
+				if slices.Contains(args, "capture-pane") && strings.Contains(format, "rate") {
+					return "item's rate 0.0/s\nbuild • verify\n", nil
+				}
+				return run(ctx, args...)
+			}
+			cmd := newTmuxStartCommandWith(deps)
+			cmd.SetOut(io.Discard)
+			cmd.SetArgs([]string{"--phases", "build,verify", "--format", format, "--timeout", "500ms"})
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			split := f.command("split-window")
+			if !strings.Contains(split[len(split)-1], "'--format' "+shellQuote(format)) {
+				t.Fatalf("missing quoted format in %q", split)
+			}
+		})
+	}
+}
+
 func TestTmuxStartClearBorderFormat(t *testing.T) {
 	f := newFakeTmux(t)
 	cmd := newTmuxStartCommandWith(f.dependencies())
@@ -241,6 +267,9 @@ func TestTmuxStartValidationBeforeSplitting(t *testing.T) {
 		{"--phases", "build", "--total", "0"}, {"--phases", "build", "--total", "-1"},
 		{"--phases", "build", "--width", "wide"}, {"--phases", "build", "--output", "yaml"},
 		{"--phases", "build", "--timeout", "0s"},
+		{"--phases", "build", "--format", "  "},
+		{"--phases", "build", "--format", "%p\n%{percent:2}"},
+		{"--phases", "build", "--format", "%p %{percent:x}"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			f := newFakeTmux(t)

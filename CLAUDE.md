@@ -40,10 +40,10 @@ Top-down flow on every run:
 ### Package responsibilities
 
 - `internal/cli` — cobra wiring only. Flag → `config.Config` field mapping; no business logic.
-- `internal/config` — `Config` struct + `Validate()`. Owns the `DetailKey` enum, `ParseDetail`, and validation of `--detail-format` templates (parses them through `internal/format` to fail fast on bad syntax).
+- `internal/config` — `Config` struct + `Validate()`. owns the `DetailKey` enum, `ParseDetail`, and startup validation of both `--format` and `--detail-format` templates through `internal/format`.
 - `internal/input` — input plumbing. `Source` abstracts stdin vs. socket; `ParseLine` auto-detects between three protocols by prefix: `{` → JSON, `@` → control commands (e.g. `@tick`, `@phase-name`, `@set-phases`), otherwise plain line / numeric value depending on `--input-mode`. Also reads `--phase-file` bootstrap.
 - `internal/progress` — pure state: `State` with `Value`, `DisplayValue` (lerped target), `Phases`, `Label`, `Meta`. `Apply(event, now)` is the single mutation point.
-- `internal/format` — `pv`-style template parser (`%p`, `%{percent}`, `%{phase}`, `%{meta:key}`, width prefixes like `%20{bar-only}`). The same parser is used by `--format` and by every `--detail-format` template. Has no imports from elsewhere in the project; safe to depend on from anywhere.
+- `internal/format` — `pv`-style template parser shared by the renderer and `tmux-start --format`. bar and phase widths use prefixes like `%20{bar-only}`. numeric tokens accept decimal places and optional minimum columns, e.g. `%{percent:2:7}`, `%{value:2}`, `%{rate:1}`. preserve metadata keys such as `%{meta:key}` when handling suffixes. this package has no imports from elsewhere in the project.
 - `internal/render` — colour-profile detection and the bar-cell rasterisation (gradient, background style, animation tints). Decoupled from Bubble Tea.
 
 ### Key invariants

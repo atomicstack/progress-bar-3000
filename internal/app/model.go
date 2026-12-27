@@ -241,7 +241,7 @@ type resolver struct {
 	phasesOffset int
 }
 
-func (r resolver) Resolve(name string, width int) string {
+func (r resolver) Resolve(name string, width, precision int) string {
 	switch name {
 	case "progress", "bar-only":
 		barWidth := width
@@ -278,7 +278,7 @@ func (r resolver) Resolve(name string, width int) string {
 		r.animations.apply(&opts, r.cfg, r.now)
 		return render.RenderBar(opts)
 	case "percent":
-		return fmt.Sprintf("%.0f%%", r.state.Percent())
+		return fmt.Sprintf("%.*f%%", precision, r.state.Percent())
 	case "phase":
 		return r.state.PhaseLabel()
 	case "subphase":
@@ -293,11 +293,11 @@ func (r resolver) Resolve(name string, width int) string {
 	case "label":
 		return r.state.Label
 	case "value":
-		return fmt.Sprintf("%.0f", r.state.Value)
+		return fmt.Sprintf("%.*f", precision, r.state.Value)
 	case "total":
 		return fmt.Sprintf("%d", r.state.EffectiveTotal())
 	case "rate":
-		return fmt.Sprintf("%.2f/s", r.state.RatePerSecond())
+		return fmt.Sprintf("%.*f/s", precision, r.state.RatePerSecond())
 	case "eta":
 		return r.state.ETA().String()
 	case "timer":

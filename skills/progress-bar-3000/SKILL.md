@@ -55,6 +55,7 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 | `tmux-start --phases a,b,c` | required | comma-separated, nonempty names |
 | `tmux-start --total N` | phase count | positive work total |
 | `tmux-start --width full` | `full` | full, automatic `0`, or positive columns |
+| `tmux-start --format TEMPLATE` | `%p %{percent}` | nonempty single-line first row, e.g. `%p %{percent:2:7}`. the second row stays `%{phases}`. |
 | `tmux-start --auto-close` | `true` | remove its socket directory and pane on completion; `--auto-close=false` disables this |
 | `tmux-start --clear-border-format` | `false` | empty only the new pane's `pane-border-format`; the border line remains |
 | `tmux-start --output json` | `json` | json handles or `shell` assignments |
@@ -183,6 +184,26 @@ hooks fire once when the actual value is at least a positive effective total, in
 `--on-start 'command'` runs once when the renderer starts, after its socket is listening, and always finishes before any completion hook. it is flag-only. in a tmux pane the renderer inherits that pane's `TMUX_PANE`, so a manual split can style its own pane, e.g. `--on-start 'tmux -S "${TMUX%,*,*}" set-option -p -t "$TMUX_PANE" pane-border-format ""'`. `tmux-start --clear-border-format` does the same for bootstrapped panes.
 
 commands run serially through `/bin/sh -c`, inherit environment/cwd, receive no stdin, and write output to stderr. normal shutdown waits for hooks and reports failures nonzero; there is no hook timeout, so keep cleanup finite. labels and format tokens are not interpolated into commands. allow only trusted socket producers, because they can register shell commands.
+
+## decimal places and alignment
+
+use a binary built from this checkout for custom numeric formats and
+`tmux-start --format`. releases through v0.6.3 lack these options.
+
+```sh
+progress-bar-3000 tmux-start --phases build,test,review --format '%p %{percent:2:7}'
+```
+
+`%{percent:2}` shows `33.33%` at one third and `50.00%` at halfway.
+`%{percent:2:7}` adds left padding to keep the bar length steady up to
+`100.00%`. the first number sets decimal places (0–15), the optional
+second number sets minimum columns (0–1024) including any suffix.
+`%{value:2}` and `%{rate:1:8}` use the same syntax. the defaults are whole
+percentages, whole values and two decimals for rates.
+
+set the template at startup. the renderer also accepts these tokens in
+`--detail-format` when run directly. send the original fractional values
+with `send`. formatting leaves progress and hook timing unchanged.
 
 ## socket mode without tmux
 

@@ -179,6 +179,10 @@ func (c Config) Validate() error {
 		return err
 	}
 
+	if _, err := fmtx.Parse(c.Format); err != nil {
+		return fmt.Errorf("--format %q: %w", c.Format, err)
+	}
+
 	for i, tpl := range c.DetailFormats {
 		if _, err := fmtx.Parse(tpl); err != nil {
 			return fmt.Errorf("--detail-format[%d] %q: %w", i, tpl, err)

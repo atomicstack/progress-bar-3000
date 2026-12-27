@@ -20,6 +20,8 @@ costs the prompt's ui thread nothing.
   against `$TMUX_PANE`. the pane splits from claude's own pane, whichever
   window is in view. the mod clears the new pane's `pane-border-format` and
   keeps the returned handles in mod state.
+- fractional updates such as `@value 1.25` count toward progress even when
+  the display rounds to whole percentages.
 - every other batch goes through `progress-bar-3000 send --socket-path ...`.
   that command exits zero only once the renderer has applied the whole batch.
   if the renderer rejects a batch, the model gets the renderer's error.
@@ -39,6 +41,12 @@ costs the prompt's ui thread nothing.
 `binary` is the path to the renderer. leave it empty to use the binary that
 `make build` puts in the checkout above this directory. it needs v0.4.0 or
 newer, for `tmux-start` and `send`.
+
+`format` sets the first row when a new pane opens. leave it empty for the
+default `%p %{percent}`. set it to `%p %{percent:2:7} %{rate:1}` for a
+seven-column percentage with two decimal places and a rate with one.
+this option needs a binary with `tmux-start --format` support. see the
+[renderer templates](../README.md#format-templates) for all fields.
 
 ## install
 

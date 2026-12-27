@@ -180,6 +180,16 @@ func TestNewRootCommandParsesRepeatedDetailFormat(t *testing.T) {
 	}
 }
 
+func TestNewRootCommandRejectsInvalidPrecision(t *testing.T) {
+	for _, flag := range []string{"--format", "--detail-format"} {
+		cmd := NewRootCommand(func(config.Config) error { return nil })
+		cmd.SetArgs([]string{flag, "%{percent:16}"})
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), flag) || !strings.Contains(err.Error(), "precision") {
+			t.Errorf("expected a precision error for %s, got %v", flag, err)
+		}
+	}
+}
+
 func TestNewRootCommandRejectsInvalidDetailFormat(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer

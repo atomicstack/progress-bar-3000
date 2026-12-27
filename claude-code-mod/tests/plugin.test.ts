@@ -72,6 +72,12 @@ test('the first batch opens a pane with its plan, then sends the rest over the s
   expect(named(world, BIN, 'send')).toEqual([[BIN, 'send', '--socket-path', '/tmp/pb-123/p.sock', '--', '@phase-name build']])
 })
 
+test('the format option sets the first row when starting a pane', { options: { format: '%p %{percent:2:7}' } }, async ($, on) => {
+  const world = fakeHost(on)
+  await $.tool.call({ tool: TOOL, events: ['@set-phases a,b'] })
+  expect(named(world, BIN, 'tmux-start')[0]?.slice(-2)).toEqual(['--format', '%p %{percent:2:7}'])
+})
+
 test('later batches reuse the pane', async ($, on) => {
   const world = fakeHost(on)
   await $.tool.call({ tool: TOOL, events: ['@set-phases a,b,c'] })

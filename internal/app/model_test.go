@@ -39,6 +39,41 @@ func TestModelViewCompactIncludesPhaseAndPercent(t *testing.T) {
 	}
 }
 
+func TestModelViewNumericPrecision(t *testing.T) {
+	cfg := config.Config{
+		Format:        "%{percent} %{percent:0} %{percent:2} %{percent:3}",
+		DetailFormats: []string{"%{percent:2} (%{value} / %{value:2})"},
+	}
+	m := NewModel(cfg, progress.State{Total: 3, Value: 1.25})
+	want := "42% 42% 41.67% 41.667%\n41.67% (1 / 1.25)"
+	if got := stripANSI(m.View().Content); got != want {
+		t.Fatalf("View() = %q, want %q", got, want)
+	}
+}
+
+func TestModelViewRatePrecision(t *testing.T) {
+	var state progress.State
+	state.Apply(input.Event{Kind: input.KindValue, Value: 1}, time.Unix(1, 0))
+	state.Apply(input.Event{Kind: input.KindValue, Value: 13.34}, time.Unix(2, 0))
+	m := NewModel(config.Config{Format: "%{rate}|%{rate:0}|%{rate:1}|%{rate:1:8}"}, state)
+	want := "12.34/s|12/s|12.3/s|  12.3/s"
+	if got := stripANSI(m.View().Content); got != want {
+		t.Fatalf("View() = %q, want %q", got, want)
+	}
+}
+
+func TestModelViewNumericMinimumWidth(t *testing.T) {
+	cfg := config.Config{
+		Format:        "[%{percent:2:7}]",
+		DetailFormats: []string{"[%{value:1:5}] [%{value:2:1}]"},
+	}
+	m := NewModel(cfg, progress.State{Total: 100, Value: 5})
+	want := "[  5.00%]\n[  5.0] [5.00]"
+	if got := stripANSI(m.View().Content); got != want {
+		t.Fatalf("View() = %q, want %q", got, want)
+	}
+}
+
 func TestDetailFormatRendersTemplateBelowBar(t *testing.T) {
 	cfg := config.Config{
 		Format:          "%{bar-only}",

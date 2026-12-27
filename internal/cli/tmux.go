@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"progress-bar-3000/internal/config"
+	fmtx "progress-bar-3000/internal/format"
 	"progress-bar-3000/internal/input"
 
 	"github.com/spf13/cobra"
@@ -39,6 +40,8 @@ type tmuxStartOptions struct {
 	phases            string
 	total             int
 	width             string
+	format            string
+	expectPercent     bool
 	autoClose         bool
 	clearBorderFormat bool
 	output            string
@@ -77,6 +80,7 @@ func newTmuxStartCommandWith(deps tmuxDependencies) *cobra.Command {
 	cmd.Flags().StringVar(&options.phases, "phases", "", "required comma-separated phase names")
 	cmd.Flags().IntVar(&options.total, "total", 0, "total steps (defaults to the number of phases)")
 	cmd.Flags().StringVar(&options.width, "width", "full", "bar width: full, 0 (90% automatic), or positive columns")
+	cmd.Flags().StringVar(&options.format, "format", "%p %{percent}", "single-line first row template, e.g. '%p %{percent:2:7}'")
 	cmd.Flags().BoolVar(&options.autoClose, "auto-close", true, "remove the socket directory and close the owned pane on completion")
 	cmd.Flags().BoolVar(&options.clearBorderFormat, "clear-border-format", false, "set the new pane's pane-border-format to an empty string")
 	cmd.Flags().StringVar(&options.output, "output", "json", "handle output: json or shell")
@@ -107,6 +111,14 @@ func (options *tmuxStartOptions) validate(totalSet bool) ([]string, error) {
 	if _, _, err := config.ParseWidth(options.width); err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(options.format) == "" || strings.ContainsAny(options.format, "\r\n\x00") {
+		return nil, fmt.Errorf("--format must be a nonempty single line")
+	}
+	template, err := fmtx.Parse(options.format)
+	if err != nil {
+		return nil, fmt.Errorf("--format %q: %w", options.format, err)
+	}
+	_, options.expectPercent = template.TokenWidth("percent")
 	if options.output != "json" && options.output != "shell" {
 		return nil, fmt.Errorf("--output must be json or shell")
 	}
@@ -178,7 +190,7 @@ func startTmux(
 		"--width", options.width,
 		"--style", "gradient-granular",
 		"--tint-animation=cycle",
-		"--format", "%p %{percent}",
+		"--format", options.format,
 		"--detail-format", "%{phases}",
 	}...))
 	defer func() {
@@ -248,7 +260,7 @@ func startTmux(
 	if err := deps.send(ctx, handles.Socket, events); err != nil {
 		return fmt.Errorf("initialize progress pane: %w", err)
 	}
-	if err := waitForTmuxFrame(ctx, deps, handles.Pane); err != nil {
+	if err := waitForTmuxFrame(ctx, deps, handles.Pane, options.expectPercent); err != nil {
 		return err
 	}
 	if options.output == "shell" {
@@ -306,7 +318,7 @@ func waitForSocket(ctx context.Context, path string) error {
 	}
 }
 
-func waitForTmuxFrame(ctx context.Context, deps tmuxDependencies, pane string) error {
+func waitForTmuxFrame(ctx context.Context, deps tmuxDependencies, pane string, expectPercent bool) error {
 	height, err := deps.run(ctx, "display-message", "-p", "-t", pane, "#{pane_height}")
 	if err != nil {
 		return fmt.Errorf("inspect progress pane height: %w", err)
@@ -320,7 +332,8 @@ func waitForTmuxFrame(ctx context.Context, deps tmuxDependencies, pane string) e
 			return fmt.Errorf("capture initial progress frame: %w", err)
 		}
 		rows := strings.Split(strings.TrimSuffix(frame, "\n"), "\n")
-		if len(rows) == 2 && strings.Contains(rows[0], "%") && strings.TrimSpace(rows[1]) != "" {
+		// A bar alone can be entirely spaces at zero. The phase row confirms initialization.
+		if len(rows) == 2 && (!expectPercent || strings.Contains(rows[0], "%")) && strings.TrimSpace(rows[1]) != "" {
 			return nil
 		}
 		if err := waitTmuxPoll(ctx); err != nil {

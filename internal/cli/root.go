@@ -72,7 +72,7 @@ func NewRootCommand(run func(config.Config) error) *cobra.Command {
 	cmd.Flags().IntVar(&cfg.Total, "total", cfg.Total, "total steps")
 	cmd.Flags().IntVar(&cfg.Current, "current", cfg.Current, "current progress value")
 	cmd.Flags().StringVar((*string)(&cfg.InputMode), "input-mode", string(cfg.InputMode), "input mode")
-	cmd.Flags().StringVar(&cfg.Format, "format", cfg.Format, "format string")
+	cmd.Flags().StringVar(&cfg.Format, "format", cfg.Format, "row template, e.g. '%p %{percent:2:7}' for two decimal places in at least seven columns")
 	cmd.Flags().StringVar((*string)(&cfg.Style), "style", string(cfg.Style), "render style")
 	cmd.Flags().StringVar((*string)(&cfg.BackgroundStyle), "bg-style", string(cfg.BackgroundStyle), "background style")
 	cmd.Flags().StringVar(&backgroundRune, "bg-char", backgroundRune, "background character")

@@ -36,6 +36,7 @@ typical start: ["@set-phases build,test,review", "@phase-name build"]. typical m
 
 type Runtime = {
   binary: string
+  format: string
   // one batch at a time: two parallel calls must not both open a pane.
   busy: Promise<void> | null
 }
@@ -199,8 +200,12 @@ async function requireTmux($: EngineInterface): Promise<void> {
   }
 }
 
-async function openPane($: EngineInterface, bin: string, phases: string): Promise<OwnedPane> {
-  const started = await $.process.run([bin, 'tmux-start', '--phases', phases, '--width', 'full', '--output', 'json'], { timeoutMs: 15_000 })
+async function openPane($: EngineInterface, bin: string, phases: string, format: string): Promise<OwnedPane> {
+  const args = [bin, 'tmux-start', '--phases', phases, '--width', 'full', '--output', 'json']
+  if (format !== '') {
+    args.push('--format', format)
+  }
+  const started = await $.process.run(args, { timeoutMs: 15_000 })
   if (started.exitCode !== 0) {
     throw failure('tmux-start', started)
   }
@@ -254,7 +259,7 @@ async function apply($: EngineInterface, rt: Runtime, lines: readonly string[]):
     const bin = await binaryPath($, rt)
     let opened = false
     if (pane === null) {
-      pane = await openPane($, bin, batch.phases!)
+      pane = await openPane($, bin, batch.phases!, rt.format)
       opened = true
     }
     await send($, bin, pane, batch.events)
@@ -290,6 +295,7 @@ async function closeOwned($: EngineInterface, rt: Runtime): Promise<void> {
 export const register: Register = (on, options) => {
   const rt: Runtime = {
     binary: typeof options.binary === 'string' ? options.binary.trim() : '',
+    format: typeof options.format === 'string' ? options.format : '',
     busy: null,
   }
 

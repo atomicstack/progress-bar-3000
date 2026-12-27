@@ -4,6 +4,12 @@
   "description": "drives the progress-bar-3000 renderer in a two-row tmux pane below claude code, through a tool the model calls",
   "types": "./types/index.d.ts",
   "userConfig": {
+    "format": {
+      "type": "string",
+      "title": "first row template",
+      "description": "single-line tmux-start format, e.g. %p %{percent:2:7} for two decimal places. leave empty for the default.",
+      "default": ""
+    },
     "binary": {
       "type": "string",
       "title": "renderer binary",
