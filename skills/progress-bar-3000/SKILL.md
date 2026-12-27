@@ -111,7 +111,7 @@ progress-bar-3000 send --socket-path "$sock" --bar-index 1 '@value 10' '@phase-n
 
 ### ordering live bars
 
-use a checkout build with `--bar-sort` support. v0.7.0 predates sorting.
+use v0.8.0 or newer for sorting and moving bars.
 both the renderer and `tmux-start` accept this flag. the following events
 operate on the whole pane, so omit the sender's `--bar` and `--bar-index`.
 
