@@ -25,7 +25,7 @@ costs the prompt's ui thread nothing.
 - every other batch goes through `progress-bar-3000 send --socket-path ...`.
   that command exits zero only once the renderer has applied the whole batch.
   if the renderer rejects a batch, the model gets the renderer's error.
-- with a current checkout build, add a worker after the opening plan using
+- with v0.7.0 or newer, add a worker after the opening plan using
   `@add-bar worker=load,play`. target updates with `@bar main @tick` or
   `@bar worker @value 1`. remove the worker with `@remove-bar worker`.
   the mod uses the default completion rule, so all active bars must finish.
@@ -51,7 +51,7 @@ newer, for `tmux-start` and `send`.
 `format` sets the first row when a new pane opens. leave it empty for the
 default `%p %{percent}`. set it to `%p %{percent:2:7} %{rate:1}` for a
 seven-column percentage with two decimal places and a rate with one.
-this option needs a binary with `tmux-start --format` support. see the
+this option requires v0.7.0 or newer. see the
 [renderer templates](../README.md#format-templates) for all fields.
 
 ## install

@@ -79,7 +79,7 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 
 ## named bars in one pane
 
-use a current checkout build for multiple independent jobs. use the usual
+use v0.7.0 or newer for multiple independent jobs. use the usual
 single bar for one job. with named bars, declare each plan at startup instead
 of passing `--phases`. the pane defaults to two rows per bar. the same
 `--format` and `--detail-format` templates repeat for every bar. for a compact
@@ -222,8 +222,7 @@ commands run serially through `/bin/sh -c`, inherit environment/cwd, receive no 
 
 ## decimal places and alignment
 
-use a binary built from this checkout for custom numeric formats and
-`tmux-start --format`. releases through v0.6.3 lack these options.
+use v0.7.0 or newer for custom numeric formats and `tmux-start --format`.
 
 ```sh
 progress-bar-3000 tmux-start --phases build,test,review --format '%p %{percent:2:7}'

@@ -12,32 +12,31 @@ a terminal progress renderer for shell scripts and agents. send events over stdi
 
 ## quick start
 
-for [multiple named bars](#named-bars), build this checkout with `make build`.
-the v0.6.3 downloads below support a single bar.
+v0.7.0 adds [multiple named bars](#named-bars) and [numeric formatting](#format-templates).
 
 download a pre-built binary from [github releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). go and make are only needed when building from source. run it in a terminal on macos or linux; stdout must be a tty. a truecolour terminal gives the best results.
 
-| platform | v0.6.3 download |
+| platform | v0.7.0 download |
 |---|---|
-| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.3/progress-bar-3000_0.6.3_darwin_arm64.tar.gz) |
-| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.3/progress-bar-3000_0.6.3_darwin_amd64.tar.gz) |
-| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.3/progress-bar-3000_0.6.3_linux_amd64.tar.gz) |
-| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.3/progress-bar-3000_0.6.3_linux_arm64.tar.gz) |
+| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.7.0/progress-bar-3000_0.7.0_darwin_arm64.tar.gz) |
+| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.7.0/progress-bar-3000_0.7.0_darwin_amd64.tar.gz) |
+| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.7.0/progress-bar-3000_0.7.0_linux_amd64.tar.gz) |
+| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.7.0/progress-bar-3000_0.7.0_linux_arm64.tar.gz) |
 
 extract the matching archive. for example, on an apple silicon mac:
 
 ```sh
 mkdir -p progress-bar-3000
-tar -xzf progress-bar-3000_0.6.3_darwin_arm64.tar.gz -C progress-bar-3000
+tar -xzf progress-bar-3000_0.7.0_darwin_arm64.tar.gz -C progress-bar-3000
 cd progress-bar-3000
 ./progress-bar-3000 --version
 ./progress-bar-3000 --help
 ```
 
-each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.6.3/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
+each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.7.0/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
 
 ```sh
-archive=progress-bar-3000_0.6.3_darwin_arm64.tar.gz
+archive=progress-bar-3000_0.7.0_darwin_arm64.tar.gz
 awk -v archive="$archive" '$2 == archive' checksums.txt | shasum -a 256 -c -
 ```
 
@@ -68,6 +67,8 @@ make build
 `make build` stamps the binary with `git describe` output, so `--version` names the tag and commit it came from; override it with `make build VERSION=…`.
 
 ## recent changes
+
+- **v0.7.0** adds [named bars](#named-bars) with independent phase plans, worker resets, live add/remove and automatic tmux resizing. target updates by name or index and choose which bar closes the pane with `--complete-on`. [format templates](#format-templates) now support decimal places and minimum widths for percentages, values and rates. customize tmux rows with `--format` and `--detail-format`.
 
 - **v0.6.3:** `--version` / `-v` prints the release or commit the binary was built from. `make build` stamps it from `git describe`; plain `go build` falls back to the toolchain's vcs information.
 - **v0.6.2:** the claude code mod's `progress` tool now answers a call without an `events` array with an example of the expected shape and the keys it received, so an agent that skipped the schema can correct itself in one step.
