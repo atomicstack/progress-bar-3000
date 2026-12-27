@@ -78,6 +78,15 @@ test('the format option sets the first row when starting a pane', { options: { f
   expect(named(world, BIN, 'tmux-start')[0]?.slice(-2)).toEqual(['--format', '%p %{percent:2:7}'])
 })
 
+test('barSort configures startup and live ordering events stay in one batch', { options: { barSort: 'last-started' } }, async ($, on) => {
+  const world = fakeHost(on)
+  await $.tool.call({ tool: TOOL, events: ['@set-phases a,b'] })
+  expect(named(world, BIN, 'tmux-start')[0]?.slice(-2)).toEqual(['--bar-sort', 'last-started'])
+  const events = ['@add-bar worker=build,test', '@sort-bars name', '@move-bar worker 0']
+  await $.tool.call({ tool: TOOL, events })
+  expect(named(world, BIN, 'send')[0]?.slice(-3)).toEqual(events)
+})
+
 test('later batches reuse the pane', async ($, on) => {
   const world = fakeHost(on)
   await $.tool.call({ tool: TOOL, events: ['@set-phases a,b,c'] })

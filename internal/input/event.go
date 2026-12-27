@@ -1,10 +1,14 @@
 package input
 
+import "progress-bar-3000/internal/config"
+
 type Kind string
 
 const (
 	KindAddBar       Kind = "add_bar"
 	KindRemoveBar    Kind = "remove_bar"
+	KindSortBars     Kind = "sort_bars"
+	KindMoveBar      Kind = "move_bar"
 	KindTick         Kind = "tick"
 	KindValue        Kind = "value"
 	KindIncrement    Kind = "increment"
@@ -21,6 +25,8 @@ const (
 type Event struct {
 	Bar        string
 	BarIndex   *int
+	SortBy     config.BarSort
+	MoveTo     int
 	Kind       Kind
 	Amount     float64
 	Value      float64

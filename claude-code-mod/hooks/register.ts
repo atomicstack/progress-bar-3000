@@ -23,6 +23,7 @@ use it for multi-phase tasks expected to take longer than 5-10 seconds. send a b
 events (one string each):
 - "@set-phases a,b,c" must be the first event of the first call: it opens the pane with that plan. sending it later replaces the plan and resets progress.
 - "@set-total N" sets the denominator (defaults to the phase count).
+- for named bars, "@sort-bars index", "@sort-bars name" or "@sort-bars last-started" sets automatic ordering. "@move-bar NAME INDEX" switches to manual order (zero-based). use names to target workers after sorting.
 - "@value N" sets absolute progress; "@tick [N]" / "@inc N" add completed work.
 - "@phase-name NAME" / "@phase INDEX" selects a phase (zero-based index).
 - "@set-subphases x,y" / "@subphase-name x" / "@subphase INDEX" manage the current phase's children.
@@ -37,6 +38,7 @@ typical start: ["@set-phases build,test,review", "@phase-name build"]. typical m
 type Runtime = {
   binary: string
   format: string
+  barSort: string
   // one batch at a time: two parallel calls must not both open a pane.
   busy: Promise<void> | null
 }
@@ -200,10 +202,13 @@ async function requireTmux($: EngineInterface): Promise<void> {
   }
 }
 
-async function openPane($: EngineInterface, bin: string, phases: string, format: string): Promise<OwnedPane> {
+async function openPane($: EngineInterface, bin: string, phases: string, rt: Runtime): Promise<OwnedPane> {
   const args = [bin, 'tmux-start', '--phases', phases, '--width', 'full', '--output', 'json']
-  if (format !== '') {
-    args.push('--format', format)
+  if (rt.format !== '') {
+    args.push('--format', rt.format)
+  }
+  if (rt.barSort !== '') {
+    args.push('--bar-sort', rt.barSort)
   }
   const started = await $.process.run(args, { timeoutMs: 15_000 })
   if (started.exitCode !== 0) {
@@ -259,7 +264,7 @@ async function apply($: EngineInterface, rt: Runtime, lines: readonly string[]):
     const bin = await binaryPath($, rt)
     let opened = false
     if (pane === null) {
-      pane = await openPane($, bin, batch.phases!, rt.format)
+      pane = await openPane($, bin, batch.phases!, rt)
       opened = true
     }
     await send($, bin, pane, batch.events)
@@ -296,6 +301,7 @@ export const register: Register = (on, options) => {
   const rt: Runtime = {
     binary: typeof options.binary === 'string' ? options.binary.trim() : '',
     format: typeof options.format === 'string' ? options.format : '',
+    barSort: typeof options.barSort === 'string' ? options.barSort.trim() : '',
     busy: null,
   }
 

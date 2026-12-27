@@ -8,7 +8,6 @@ import (
 	"progress-bar-3000/internal/config"
 	fmtx "progress-bar-3000/internal/format"
 	"progress-bar-3000/internal/input"
-	"progress-bar-3000/internal/progress"
 )
 
 // A legacy bar keeps its progress and gets the name main when another bar joins.
@@ -29,53 +28,60 @@ func (m *Model) enableNames() {
 	}
 }
 
-// Resolve against a temporary list first. A rejected batch must not change
-// progress, including when a preceding event removed or inserted a bar.
-func (m *Model) planEvents(events []input.Event) ([]int, error) {
-	names := make([]string, len(m.bars))
-	for i := range m.bars {
-		names[i] = m.bars[i].name
-	}
-	targets := make([]int, len(events))
+// Resolve each event to a stable bar before changing any progress. Only the
+// slots are copied. A bad target or failed resize discards the entire plan.
+func (m *Model) planEvents(events []input.Event) ([]*bar, error) {
+	order := m.barOrder
+	order.bars = slices.Clone(m.bars)
+	targets := make([]*bar, len(events))
+	restarted := false
 	for i, e := range events {
-		if e.Kind == input.KindOnComplete {
+		switch e.Kind {
+		case input.KindOnComplete:
 			continue
-		}
-		index := slices.Index(names, e.Bar)
-		if e.Kind == input.KindAddBar {
-			if index >= 0 {
+		case input.KindSortBars:
+			order.sort(e.SortBy)
+			continue
+		case input.KindAddBar:
+			if order.index(e.Bar) >= 0 {
 				return nil, fmt.Errorf("duplicate bar name %q", e.Bar)
 			}
-			names = append(names, e.Bar)
+			targets[i] = &bar{name: e.Bar}
+			order.add(targets[i])
 			continue
 		}
-		if e.BarIndex != nil {
-			index = *e.BarIndex
-			if index < 0 || index >= len(names) {
-				return nil, fmt.Errorf("unknown bar index %d", index)
-			}
-		} else if e.Bar == "" {
-			if len(names) != 1 {
-				return nil, fmt.Errorf("specify a bar name or index when %d bars are active", len(names))
-			}
-			index = 0
-		} else if index < 0 {
-			return nil, fmt.Errorf("unknown bar %q", e.Bar)
+		index, err := order.target(e)
+		if err != nil {
+			return nil, err
 		}
-		targets[i] = index
-		if e.Kind == input.KindRemoveBar {
-			if names[index] == m.cfg.CompleteOn {
+		targets[i] = order.bars[index].bar
+		switch e.Kind {
+		case input.KindMoveBar:
+			if err := order.move(index, e.MoveTo); err != nil {
+				return nil, err
+			}
+		case input.KindRemoveBar:
+			if targets[i].name == m.cfg.CompleteOn {
 				return nil, fmt.Errorf("cannot remove completion bar %q", e.Bar)
 			}
-			names = slices.Delete(names, index, index+1)
+			order.bars = slices.Delete(order.bars, index, index+1)
+		case input.KindReset:
+			order.sequence++
+			order.bars[index].started = order.sequence
+			restarted = true
 		}
 	}
-	if m.cfg.ResizePane != nil && len(names) != len(m.bars) {
-		rows := max(1, len(names)*(1+len(m.detail)+len(m.detailFormats)))
+	// Keep a reset and the following updates from send --bar-index together.
+	if restarted && order.by == config.SortLastStarted {
+		order.sort(order.by)
+	}
+	if m.cfg.ResizePane != nil && len(order.bars) != len(m.bars) {
+		rows := max(1, len(order.bars)*(1+len(m.detail)+len(m.detailFormats)))
 		if err := m.cfg.ResizePane(rows); err != nil {
 			return nil, err
 		}
 	}
+	m.barOrder = order
 	return targets, nil
 }
 
@@ -89,23 +95,21 @@ func (m *Model) applyEvents(events []input.Event, at time.Time) ([]string, error
 	aggregate := m.named || slices.ContainsFunc(events, func(e input.Event) bool { return e.Kind == input.KindAddBar || e.Kind == input.KindRemoveBar })
 	var commands []string
 	for i, e := range events {
-		index := targets[i]
+		target := targets[i]
 		switch e.Kind {
 		case input.KindOnComplete:
 			m.cfg.OnComplete = e.Command
 		case input.KindAddBar:
 			m.enableNames()
-			var state progress.State
 			e.Kind = input.KindReset
-			state.Apply(e, at)
-			m.bars = append(m.bars, bar{name: e.Bar, state: state})
+			target.state.Apply(e, at)
 			if m.cfg.CompleteOn == "" {
 				m.completionFired = false
 			}
-		case input.KindRemoveBar:
-			m.bars = slices.Delete(m.bars, index, index+1)
+		case input.KindRemoveBar, input.KindSortBars, input.KindMoveBar:
+			// Already handled by planEvents.
 		default:
-			m.applyEvent(&m.bars[index], e, at)
+			m.applyEvent(target, e, at)
 		}
 		if !aggregate || i == len(events)-1 {
 			if command := m.takeCompletionCommand(); command != "" {

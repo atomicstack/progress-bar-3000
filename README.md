@@ -516,6 +516,37 @@ one send. each reset clears only that bar's value, label, metadata and
 rate history, restarts its timer and rewinds its retained phase plan.
 send `--bar run '@value 92'` when all 92 games finish.
 
+### sorting and moving bars
+
+use `--bar-sort` with the renderer or `tmux-start`. ordering needs a build
+from this checkout. v0.7.0 keeps bars in declaration order.
+
+| mode | display order |
+|---|---|
+| `index` (default) | original declaration order, then creation order. removing and re-adding a name gives it a new position at the end. |
+| `name` | ascending, case-sensitive text order. for numbered workers use `worker-01`, `worker-02`, …, `worker-10`. |
+| `last-started` | newest first. the last declared bar starts first on screen. adding or resetting a bar brings it to the top. ordinary progress and label updates leave the order alone. |
+
+```sh
+handles=$(./progress-bar-3000 tmux-start --bar run=load,play --bar worker-b --bar worker-a \
+  --bar-sort name --complete-on run)
+sock=$(printf '%s\n' "$handles" | jq -r .socket)
+./progress-bar-3000 send --socket-path "$sock" '@sort-bars last-started'
+./progress-bar-3000 send --socket-path "$sock" '@move-bar run 0'
+./progress-bar-3000 send --socket-path "$sock" '@sort-bars index'
+```
+
+`@move-bar NAME INDEX` moves the entire bar, including its detail rows, to
+a zero-based position. the other bars keep their relative order. this sets
+manual order, so new bars append and resets stay in place until the next
+`@sort-bars`. sorting preserves each bar's state and completion owner.
+
+`%{bar-index}` and `--bar-index` refer to the current display position.
+explicit sorts and moves affect later events in the same batch. automatic
+movement after `@reset`, `@set-phases` or JSON `reset` waits until the end of
+the batch so an indexed worker reset and its following updates stay together.
+use a name to keep targeting the same worker across batches.
+
 ### adding, removing and addressing bars
 
 ```sh
@@ -527,7 +558,7 @@ send `--bar run '@value 92'` when all 92 games finish.
 ./progress-bar-3000 send --socket-path "$sock" '@remove-bar spare'
 ```
 
-- additions append. removal immediately frees the name and shifts later
+- additions follow the [active order](#sorting-and-moving-bars). removal immediately frees the name and shifts later
   indices. prefer names when the set can change. a legacy single bar is
   called `main` and keeps its progress when another bar joins.
 - use one selector per update. `send --bar NAME` and `send --bar-index N`
@@ -558,7 +589,8 @@ run `./progress-bar-3000 --help` for the short form. renderer flags are optional
 |---|---|---|
 | `--total N` | `0` | denominator. if `0` and a phase plan exists, both the bar and percent fall back to the phase count (see [Progress semantics](#progress-semantics)). |
 | `--current N` | `0` | starting value. |
-| `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) in display order. |
+| `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) in declaration order. |
+| `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name` or `last-started`. |
 | `--complete-on NAME` | all bars | select one bar to trigger completion. |
 | `--phase-file PATH` | | load the phase plan from a file before any events arrive. see [Phase files](#phase-files). |
 | `--phase NAME` | | select the starting phase by name. only meaningful together with `--phase-file`. |
@@ -667,7 +699,9 @@ rest of the line is the argument. amounts may be fractional.
 | `@set-phases a,b,c` | comma list | replace the phase plan **and reset** progress: value goes to 0, label and meta are cleared, rate samples are dropped. total is kept. an empty list keeps the existing plan but still resets. |
 | `@reset` | none | reset progress as above without changing the phase plan or total; re-arm the completion hook if this bar controls completion. |
 | `@on-complete <command>` | shell command, optional | replace the completion hook; no command clears it. |
-| `@add-bar NAME[=a,b]` | unique name and optional plan | append a fresh bar at zero. |
+| `@add-bar NAME[=a,b]` | unique name and optional plan | insert a fresh bar at zero in the active order. |
+| `@sort-bars MODE` | `index`, `name`, `last-started` | sort all bars now and keep that order active. |
+| `@move-bar NAME INDEX` | name and zero-based destination | move one bar and switch to manual order. |
 | `@remove-bar NAME` | name | discard that bar and its state. |
 | `@bar NAME EVENT`, `@bar-index N EVENT` | selector and event | route a progress event, e.g. `@bar api @reset`. |
 
@@ -684,7 +718,9 @@ progress events accept either `bar` (name) or `bar_index` (zero-based).
 
 | `type` | fields | effect |
 |---|---|---|
-| `add_bar` | `bar`, optional `total` and `phases` | append a named bar, optionally with a structured phase plan. |
+| `add_bar` | `bar`, optional `total` and `phases` | insert a named bar, optionally with a structured phase plan. |
+| `sort_bars` | `by` (string) | change the active order, e.g. `{"type":"sort_bars","by":"name"}`. |
+| `move_bar` | `bar` and `index` | move a bar, e.g. `{"type":"move_bar","bar":"run","index":0}`. |
 | `remove_bar` | `bar` | remove a bar by name. |
 | `tick` | `amount` (float, `0` or absent means `1`), optional `label`, `phase`, `subphase` (strings) | add `amount` to the value and, if `label` is non-empty, set the label. |
 | `value` | `value` (float), optional `phase`, `subphase` (strings) | set the absolute value. |
@@ -991,6 +1027,7 @@ the command prints json handles: `pane`, `socket`, `pid`, and `window`. retain t
 |---|---|---|
 | `--phases a,b,c` | required without `--bar` | nonempty comma-separated phase names |
 | `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) instead of `--phases` |
+| `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name` or `last-started` |
 | `--complete-on NAME` | all bars | select the bar that closes the pane |
 | `--total N` | phase count | positive work total |
 | `--width WIDTH` | `full` | full viewport row, automatic `0`, or positive columns |

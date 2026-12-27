@@ -4,6 +4,12 @@
   "description": "drives the progress-bar-3000 renderer in a two-row tmux pane below claude code, through a tool the model calls",
   "types": "./types/index.d.ts",
   "userConfig": {
+    "barSort": {
+      "type": "string",
+      "title": "bar order",
+      "description": "sort bars by index, name or last-started. leave empty for the renderer default.",
+      "default": ""
+    },
     "format": {
       "type": "string",
       "title": "first row template",

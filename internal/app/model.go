@@ -40,7 +40,7 @@ type bar struct {
 }
 
 type Model struct {
-	bars            []bar
+	barOrder
 	named           bool
 	hooks           *completionHooks
 	completionFired bool
@@ -109,19 +109,20 @@ func NewModel(cfg config.Config, initial progress.State) Model {
 		detailFormats: detailFormats,
 	}
 	if len(cfg.Bars) == 0 {
-		m.bars = []bar{{name: "main", state: initial}}
+		m.add(&bar{name: "main", state: initial})
 	} else {
-		m.bars = make([]bar, 0, len(cfg.Bars))
+		m.bars = make([]barSlot, 0, len(cfg.Bars))
 		for _, spec := range cfg.Bars {
 			state := progress.State{
 				Total: initial.Total, StartedAt: initial.StartedAt,
 				Value: initial.Value, DisplayValue: initial.DisplayValue,
 				Phases: spec.Phases,
 			}
-			m.bars = append(m.bars, bar{name: spec.Name, state: state})
+			m.add(&bar{name: spec.Name, state: state})
 		}
 		m.enableNames()
 	}
+	m.sort(cfg.BarSort)
 	for i := range m.bars {
 		state := &m.bars[i].state
 		if len(state.Phases) > 0 && state.Value > 0 && state.PhaseIndex == 0 {
@@ -188,7 +189,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.elapsed = float64(msg.Now.UnixNano()) / 1e9
 		m.now = msg.Now
 		for i := range m.bars {
-			b := &m.bars[i]
+			b := m.bars[i].bar
 			gap := b.state.Value - b.state.DisplayValue
 			if math.Abs(gap) < 0.001 {
 				b.state.DisplayValue = b.state.Value
@@ -233,7 +234,7 @@ func (m *Model) advancePhasesOffset(b *bar) {
 func (m Model) View() tea.View {
 	rows := make([]string, 0, len(m.bars)*(1+len(m.detail)+len(m.detailFormats)))
 	for i := range m.bars {
-		b := &m.bars[i]
+		b := m.bars[i].bar
 		resolver := resolver{
 			barName:      b.name,
 			barIndex:     i,

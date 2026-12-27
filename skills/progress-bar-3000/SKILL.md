@@ -53,6 +53,7 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 | helper flag | default | purpose |
 |---|---|---|
 | `tmux-start --bar NAME[=a,b]` | single `main` | repeat for independent named bars |
+| `tmux-start --bar-sort MODE` | `index` | declaration order, `name` for text order, or `last-started` for newest first |
 | `tmux-start --complete-on NAME` | all bars | select the bar that triggers cleanup |
 | `tmux-start --detail-format TEMPLATE` | `%{phases}` | repeat for additional rows, empty for compact mode |
 | `send --bar NAME` / `send --bar-index N` | unset | select a bar for the entire batch |
@@ -97,7 +98,7 @@ progress-bar-3000 send --socket-path "$sock" --bar worker '@reset' '@set-total 8
 progress-bar-3000 send --socket-path "$sock" --bar-index 1 '@value 10' '@phase-name play'
 ```
 
-- names are unique. indices start at zero and shift on removal, so prefer
+- names are unique. indices start at zero and shift on removal or sorting, so prefer
   names for concurrent producers. use `%{bar}` and `%{bar-index}` in templates.
 - use `@add-bar NAME=phase1,phase2` and `@remove-bar NAME` to change the set.
   tmux resizes the same owned pane. a legacy bar keeps the name `main`.
@@ -107,6 +108,25 @@ progress-bar-3000 send --socket-path "$sock" --bar-index 1 '@value 10' '@phase-n
 - by default all active bars must finish. with `--complete-on run`, only
   run completion closes the pane. leave it below 100% until the entire job
   succeeds. the completion owner cannot be removed.
+
+### ordering live bars
+
+use a checkout build with `--bar-sort` support. v0.7.0 predates sorting.
+both the renderer and `tmux-start` accept this flag. the following events
+operate on the whole pane, so omit the sender's `--bar` and `--bar-index`.
+
+```sh
+progress-bar-3000 send --socket-path "$sock" '@sort-bars name'
+progress-bar-3000 send --socket-path "$sock" '@move-bar run 0'
+progress-bar-3000 send --socket-path "$sock" '@sort-bars index'
+```
+
+`index` restores declaration and addition order. `name` sorts ascending
+with case preserved. `last-started` puts the most recently added or reset
+bar first. a manual move uses a zero-based destination and disables automatic
+sorting until the next `@sort-bars`. explicit changes affect subsequent
+events immediately. reset-driven movement happens at the end of the batch.
+ordering leaves progress, phase plans and completion ownership intact.
 
 ## running inside tmux
 

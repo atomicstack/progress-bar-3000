@@ -1,0 +1,23 @@
+package input
+
+import (
+	"testing"
+
+	"progress-bar-3000/internal/config"
+)
+
+func TestRejectMalformedBarOrderEvents(t *testing.T) {
+	for _, line := range []string{
+		"@sort-bars", "@sort-bars other", "@move-bar a", "@move-bar a -1", "@move-bar a 1 extra",
+		"@bar a @sort-bars name", "@bar-index 0 @move-bar web 0",
+		`{"type":"move_bar","bar":"api"}`, `{"type":"move_bar","index":1}`,
+		`{"type":"sort_bars","by":"name","bar":"web"}`, `{"type":"sort_bars","by":"name","bar_index":1}`,
+		`{"type":"sort_bars"}`, `{"type":"tick","by":"name"}`,
+		`{"type":"sort_bars","by":"name","phase":"test"}`,
+		`{"type":"sort_bars","by":"index","subphases":["compile"]}`,
+	} {
+		if _, err := ParseLine(config.InputModeAuto, line); err == nil {
+			t.Errorf("accepted %q", line)
+		}
+	}
+}

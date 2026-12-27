@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -40,6 +41,7 @@ type tmuxStartOptions struct {
 	phases            string
 	barSpecs          []string
 	bars              []config.Bar
+	barSort           config.BarSort
 	completeOn        string
 	details           []string
 	rowsPerBar        int
@@ -87,6 +89,7 @@ func newTmuxStartCommandWith(deps tmuxDependencies) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&options.phases, "phases", "", "comma-separated phase names for a single bar")
 	cmd.Flags().StringArrayVar(&options.barSpecs, "bar", nil, "named bar with optional phases, e.g. api=build,test (repeatable)")
+	addBarSortFlag(cmd, &options.barSort)
 	cmd.Flags().StringVar(&options.completeOn, "complete-on", "", "bar that triggers auto-close (default all bars)")
 	cmd.Flags().StringArrayVar(&options.details, "detail-format", []string{"%{phases}"}, "detail row per bar (repeatable, empty for compact layout)")
 	cmd.MarkFlagsMutuallyExclusive("bar", "phases")
@@ -101,6 +104,9 @@ func newTmuxStartCommandWith(deps tmuxDependencies) *cobra.Command {
 }
 
 func (options *tmuxStartOptions) validate(totalSet bool) ([]string, error) {
+	if err := options.barSort.Validate(); err != nil {
+		return nil, fmt.Errorf("--bar-sort: %w", err)
+	}
 	var phases []string
 	if len(options.barSpecs) > 0 {
 		bars, err := config.ParseBars(options.barSpecs)
@@ -108,6 +114,14 @@ func (options *tmuxStartOptions) validate(totalSet bool) ([]string, error) {
 			return nil, err
 		}
 		options.bars = bars
+		// Check phase rows in display order. Forward the original declarations
+		// unchanged so the renderer can restore index order at runtime.
+		switch options.barSort {
+		case config.SortName:
+			slices.SortFunc(options.bars, func(a, b config.Bar) int { return strings.Compare(a.Name, b.Name) })
+		case config.SortLastStarted:
+			slices.Reverse(options.bars)
+		}
 	} else {
 		if strings.TrimSpace(options.phases) == "" {
 			return nil, fmt.Errorf("--phases or --bar is required")
@@ -223,6 +237,7 @@ func startTmux(
 		"--style", "gradient-granular",
 		"--tint-animation=cycle",
 		"--format", options.format,
+		"--bar-sort", string(options.barSort),
 	}
 	for _, detail := range options.details {
 		args = append(args, "--detail-format", detail)

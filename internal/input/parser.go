@@ -23,7 +23,7 @@ func ParseLine(mode config.InputMode, line string) (Event, error) {
 		if err != nil {
 			return Event{}, err
 		}
-		if event.Bar != "" || event.BarIndex != nil || event.Kind == KindOnComplete {
+		if event.Bar != "" || event.BarIndex != nil || event.Kind == KindOnComplete || event.Kind == KindSortBars {
 			return Event{}, fmt.Errorf("@bar requires an untargeted progress event")
 		}
 		if command == "@bar-index" {
@@ -74,6 +74,20 @@ func parseControlLine(line string) (Event, error) {
 	rest := strings.TrimSpace(strings.TrimPrefix(line, fields[0]))
 
 	switch command {
+	case "sort-bars":
+		return sortBarsEvent(config.BarSort(rest))
+	case "move-bar":
+		if len(fields) != 3 {
+			return Event{}, fmt.Errorf("expected @move-bar NAME INDEX")
+		}
+		index, err := strconv.Atoi(fields[2])
+		if err != nil || index < 0 {
+			return Event{}, fmt.Errorf("@move-bar requires a nonnegative destination index")
+		}
+		if err := config.ValidateBarName(fields[1]); err != nil {
+			return Event{}, err
+		}
+		return Event{Kind: KindMoveBar, Bar: fields[1], MoveTo: index}, nil
 	case "add-bar":
 		b, err := config.ParseBar(rest)
 		if err != nil {
@@ -173,6 +187,7 @@ func parseControlLine(line string) (Event, error) {
 }
 
 type jsonEvent struct {
+	By        *config.BarSort   `json:"by"`
 	Bar       *string           `json:"bar"`
 	BarIndex  *int              `json:"bar_index"`
 	Command   string            `json:"command"`
@@ -219,6 +234,9 @@ func parseJSONEvent(line string) (Event, error) {
 }
 
 func (payload jsonEvent) event() (Event, error) {
+	if payload.By != nil && payload.Type != string(KindSortBars) {
+		return Event{}, fmt.Errorf("only sort_bars accepts by")
+	}
 	if payload.Phase != "" {
 		switch payload.Type {
 		case string(KindValue), string(KindTick), string(KindSubphase), string(KindSetSubphases):
@@ -238,6 +256,16 @@ func (payload jsonEvent) event() (Event, error) {
 	}
 
 	switch payload.Type {
+	case string(KindSortBars):
+		if payload.By == nil || payload.Bar != nil || payload.BarIndex != nil {
+			return Event{}, fmt.Errorf("sort_bars requires by and applies to all bars")
+		}
+		return sortBarsEvent(*payload.By)
+	case string(KindMoveBar):
+		if payload.Bar == nil || payload.BarIndex != nil || payload.Index == nil || *payload.Index < 0 {
+			return Event{}, fmt.Errorf("move_bar requires bar and a nonnegative destination index")
+		}
+		return Event{Kind: KindMoveBar, MoveTo: *payload.Index}, nil
 	case string(KindSetSubphases):
 		if payload.Subphases == nil {
 			return Event{}, fmt.Errorf("json set_subphases event requires a subphases array (use [] to clear)")
@@ -287,6 +315,13 @@ func (payload jsonEvent) event() (Event, error) {
 	default:
 		return Event{}, fmt.Errorf("unknown json event type %q", payload.Type)
 	}
+}
+
+func sortBarsEvent(by config.BarSort) (Event, error) {
+	if err := by.Validate(); err != nil {
+		return Event{}, err
+	}
+	return Event{Kind: KindSortBars, SortBy: by}, nil
 }
 
 func indexOrZero(index *int) int {
