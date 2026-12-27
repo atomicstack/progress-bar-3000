@@ -72,7 +72,7 @@ func (m *Model) planEvents(events []input.Event) ([]*bar, error) {
 		}
 	}
 	// Keep a reset and the following updates from send --bar-index together.
-	if restarted && order.by == config.SortLastStarted {
+	if restarted && (order.by == config.SortAgeAscending || order.by == config.SortAgeDescending) {
 		order.sort(order.by)
 	}
 	if m.cfg.ResizePane != nil && len(order.bars) != len(m.bars) {

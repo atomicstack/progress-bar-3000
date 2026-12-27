@@ -38,16 +38,28 @@ func TestBarOrderSortAndMove(t *testing.T) {
 		"@remove-bar alpha", "@add-bar alpha", `{"type":"sort_bars","by":"index"}`)
 }
 
-func TestBarOrderLastStarted(t *testing.T) {
+func TestBarOrderAgeAscending(t *testing.T) {
 	m := orderModel()
-	requireOrder(t, &m, "0 beta 0\n1 alpha 0\n2 zulu 0", "@sort-bars last-started")
+	requireOrder(t, &m, "0 beta 0\n1 alpha 0\n2 zulu 0", "@sort-bars age-ascending")
 	// All events in barBatch share a timestamp. Resets must keep event order.
 	requireOrder(t, &m, "0 alpha 2\n1 zulu 0\n2 beta 0",
 		"@bar zulu @reset", "@bar-index 1 @reset", "@bar-index 1 @value 2")
 	requireOrder(t, &m, "0 alpha 2\n1 zulu 0\n2 beta 3", "@bar beta @value 3")
 	requireOrder(t, &m, "0 new 0\n1 alpha 2\n2 zulu 0\n3 beta 3", "@add-bar new")
 	requireOrder(t, &m, "0 beta 0\n1 new 0\n2 alpha 2\n3 zulu 0",
-		"@sort-bars name", "@bar beta @set-phases one,two", "@sort-bars last-started")
+		"@sort-bars name", "@bar beta @set-phases one,two", "@sort-bars age-ascending")
+}
+
+func TestBarOrderAgeDescending(t *testing.T) {
+	m := orderModel()
+	requireOrder(t, &m, "0 zulu 0\n1 alpha 0\n2 beta 0", `{"type":"sort_bars","by":"age-descending"}`)
+	requireOrder(t, &m, "0 alpha 0\n1 beta 0\n2 zulu 3", "@bar-index 0 @reset", "@bar-index 0 @value 3")
+	requireOrder(t, &m, "0 alpha 1\n1 beta 0\n2 zulu 3\n3 new 0", "@add-bar new", "@bar alpha @tick")
+	requireOrder(t, &m, "0 zulu 3\n1 new 0\n2 beta 0\n3 alpha 0",
+		"@bar beta @set-phases one,two", "@bar alpha @reset")
+	requireOrder(t, &m, "0 alpha 0\n1 beta 0\n2 new 0\n3 zulu 3", "@sort-bars age-ascending")
+	requireOrder(t, &m, "0 zulu 3\n1 new 0\n2 beta 0\n3 alpha 0", "@sort-bars age-descending")
+	requireOrder(t, &m, "0 zulu 3\n1 alpha 0\n2 beta 0\n3 new 0", "@sort-bars index")
 }
 
 func TestBarOrderRejectsWholeBatch(t *testing.T) {
@@ -57,7 +69,7 @@ func TestBarOrderRejectsWholeBatch(t *testing.T) {
 			t.Fatalf("accepted %q", bad)
 		}
 		requireOrder(t, &m, "0 zulu 0\n1 alpha 0\n2 beta 0\n3 aardvark 0", "@add-bar aardvark")
-		requireOrder(t, &m, "0 aardvark 0\n1 beta 0\n2 alpha 0\n3 zulu 0", "@sort-bars last-started")
+		requireOrder(t, &m, "0 aardvark 0\n1 beta 0\n2 alpha 0\n3 zulu 0", "@sort-bars age-ascending")
 	}
 }
 

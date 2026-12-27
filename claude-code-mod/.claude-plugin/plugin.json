@@ -7,7 +7,7 @@
     "barSort": {
       "type": "string",
       "title": "bar order",
-      "description": "sort bars by index, name or last-started. leave empty for the renderer default.",
+      "description": "sort bars by index, name, age-ascending (newest first) or age-descending (oldest first). leave empty for the renderer default.",
       "default": ""
     },
     "format": {

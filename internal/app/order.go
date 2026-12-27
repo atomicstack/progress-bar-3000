@@ -30,7 +30,7 @@ func (o *barOrder) add(b *bar) {
 	switch o.by {
 	case config.SortName:
 		pos, _ = slices.BinarySearchFunc(o.bars, b.name, func(s barSlot, name string) int { return strings.Compare(s.name, name) })
-	case config.SortLastStarted:
+	case config.SortAgeAscending:
 		pos = 0
 	}
 	o.bars = slices.Insert(o.bars, pos, slot)
@@ -43,8 +43,10 @@ func (o *barOrder) sort(by config.BarSort) {
 		slices.SortFunc(o.bars, func(a, b barSlot) int { return cmp.Compare(a.added, b.added) })
 	case config.SortName:
 		slices.SortFunc(o.bars, func(a, b barSlot) int { return strings.Compare(a.name, b.name) })
-	case config.SortLastStarted:
+	case config.SortAgeAscending:
 		slices.SortFunc(o.bars, func(a, b barSlot) int { return cmp.Compare(b.started, a.started) })
+	case config.SortAgeDescending:
+		slices.SortFunc(o.bars, func(a, b barSlot) int { return cmp.Compare(a.started, b.started) })
 	}
 }
 

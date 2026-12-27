@@ -525,13 +525,19 @@ from this checkout. v0.7.0 keeps bars in declaration order.
 |---|---|
 | `index` (default) | original declaration order, then creation order. removing and re-adding a name gives it a new position at the end. |
 | `name` | ascending, case-sensitive text order. for numbered workers use `worker-01`, `worker-02`, …, `worker-10`. |
-| `last-started` | newest first. the last declared bar starts first on screen. adding or resetting a bar brings it to the top. ordinary progress and label updates leave the order alone. |
+| `age-ascending` | newest first. adding or resetting a bar moves it to the top. |
+| `age-descending` | oldest first. adding or resetting a bar moves it to the bottom. |
+
+age starts at declaration, addition or reset. when bars start together,
+the first declared bar is the oldest. ordinary progress and label updates
+leave the order alone.
 
 ```sh
 handles=$(./progress-bar-3000 tmux-start --bar run=load,play --bar worker-b --bar worker-a \
   --bar-sort name --complete-on run)
 sock=$(printf '%s\n' "$handles" | jq -r .socket)
-./progress-bar-3000 send --socket-path "$sock" '@sort-bars last-started'
+./progress-bar-3000 send --socket-path "$sock" '@sort-bars age-ascending'
+./progress-bar-3000 send --socket-path "$sock" '@sort-bars age-descending'
 ./progress-bar-3000 send --socket-path "$sock" '@move-bar run 0'
 ./progress-bar-3000 send --socket-path "$sock" '@sort-bars index'
 ```
@@ -590,7 +596,7 @@ run `./progress-bar-3000 --help` for the short form. renderer flags are optional
 | `--total N` | `0` | denominator. if `0` and a phase plan exists, both the bar and percent fall back to the phase count (see [Progress semantics](#progress-semantics)). |
 | `--current N` | `0` | starting value. |
 | `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) in declaration order. |
-| `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name` or `last-started`. |
+| `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name`, `age-ascending` or `age-descending`. |
 | `--complete-on NAME` | all bars | select one bar to trigger completion. |
 | `--phase-file PATH` | | load the phase plan from a file before any events arrive. see [Phase files](#phase-files). |
 | `--phase NAME` | | select the starting phase by name. only meaningful together with `--phase-file`. |
@@ -700,7 +706,7 @@ rest of the line is the argument. amounts may be fractional.
 | `@reset` | none | reset progress as above without changing the phase plan or total; re-arm the completion hook if this bar controls completion. |
 | `@on-complete <command>` | shell command, optional | replace the completion hook; no command clears it. |
 | `@add-bar NAME[=a,b]` | unique name and optional plan | insert a fresh bar at zero in the active order. |
-| `@sort-bars MODE` | `index`, `name`, `last-started` | sort all bars now and keep that order active. |
+| `@sort-bars MODE` | `index`, `name`, `age-ascending`, `age-descending` | sort all bars now and keep that order active. |
 | `@move-bar NAME INDEX` | name and zero-based destination | move one bar and switch to manual order. |
 | `@remove-bar NAME` | name | discard that bar and its state. |
 | `@bar NAME EVENT`, `@bar-index N EVENT` | selector and event | route a progress event, e.g. `@bar api @reset`. |
@@ -1027,7 +1033,7 @@ the command prints json handles: `pane`, `socket`, `pid`, and `window`. retain t
 |---|---|---|
 | `--phases a,b,c` | required without `--bar` | nonempty comma-separated phase names |
 | `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) instead of `--phases` |
-| `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name` or `last-started` |
+| `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name`, `age-ascending` or `age-descending` |
 | `--complete-on NAME` | all bars | select the bar that closes the pane |
 | `--total N` | phase count | positive work total |
 | `--width WIDTH` | `full` | full viewport row, automatic `0`, or positive columns |

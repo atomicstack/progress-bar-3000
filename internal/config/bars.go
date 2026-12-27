@@ -11,17 +11,18 @@ const NamedFormat = "%{bar} %p %{percent}"
 type BarSort string
 
 const (
-	SortIndex       BarSort = "index"
-	SortName        BarSort = "name"
-	SortLastStarted BarSort = "last-started"
+	SortIndex         BarSort = "index"
+	SortName          BarSort = "name"
+	SortAgeAscending  BarSort = "age-ascending"
+	SortAgeDescending BarSort = "age-descending"
 )
 
 func (s BarSort) Validate() error {
 	switch s {
-	case SortIndex, SortName, SortLastStarted:
+	case SortIndex, SortName, SortAgeAscending, SortAgeDescending:
 		return nil
 	default:
-		return fmt.Errorf("bar sort must be index, name or last-started, got %q", s)
+		return fmt.Errorf("bar sort must be index, name, age-ascending or age-descending, got %q", s)
 	}
 }
 

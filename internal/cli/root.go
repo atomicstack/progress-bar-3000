@@ -20,7 +20,7 @@ func Execute() error {
 }
 
 func addBarSortFlag(cmd *cobra.Command, by *config.BarSort) {
-	cmd.Flags().StringVar((*string)(by), "bar-sort", string(config.SortIndex), "bar display order (index, name, last-started)")
+	cmd.Flags().StringVar((*string)(by), "bar-sort", string(config.SortIndex), "bar display order (index, name, age-ascending, age-descending)")
 }
 
 func NewRootCommand(run func(config.Config) error) *cobra.Command {

@@ -119,7 +119,7 @@ func (options *tmuxStartOptions) validate(totalSet bool) ([]string, error) {
 		switch options.barSort {
 		case config.SortName:
 			slices.SortFunc(options.bars, func(a, b config.Bar) int { return strings.Compare(a.Name, b.Name) })
-		case config.SortLastStarted:
+		case config.SortAgeAscending:
 			slices.Reverse(options.bars)
 		}
 	} else {
