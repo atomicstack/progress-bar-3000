@@ -19,7 +19,9 @@ func Execute() error {
 	return NewRootCommand(cfg).Execute()
 }
 
-func addBarSortFlag(cmd *cobra.Command, by *config.BarSort) {
+func addBarOrderFlags(cmd *cobra.Command, by *config.BarSort, pins *config.BarPins) {
+	cmd.Flags().StringArrayVar(&pins.Top, "pin-top", nil, "keep a named bar above sorted bars (repeatable)")
+	cmd.Flags().StringArrayVar(&pins.Bottom, "pin-bottom", nil, "keep a named bar below sorted bars (repeatable)")
 	cmd.Flags().StringVar((*string)(by), "bar-sort", string(config.SortIndex), "bar display order (index, name, newest-first, oldest-first)")
 }
 
@@ -92,7 +94,7 @@ func NewRootCommand(run func(config.Config) error) *cobra.Command {
 	cmd.Flags().BoolVar(&tmuxResize, "tmux-resize", false, "resize the renderer's own tmux pane when bars change")
 	_ = cmd.Flags().MarkHidden("tmux-resize")
 	cmd.Flags().StringArrayVar(&bars, "bar", nil, "named bar with optional phases, e.g. api=build,test (repeatable)")
-	addBarSortFlag(cmd, &cfg.BarSort)
+	addBarOrderFlags(cmd, &cfg.BarSort, &cfg.BarPins)
 	cmd.Flags().IntVar(&cfg.Current, "current", cfg.Current, "current progress value")
 	cmd.Flags().StringVar((*string)(&cfg.InputMode), "input-mode", string(cfg.InputMode), "input mode")
 	cmd.Flags().StringVar(&cfg.Format, "format", cfg.Format, "row template, e.g. '%p %{percent:2:7}' for two decimal places in at least seven columns")

@@ -123,6 +123,8 @@ func NewModel(cfg config.Config, initial progress.State) Model {
 		m.enableNames()
 	}
 	m.sort(cfg.BarSort)
+	config.ApplyPins(m.bars, cfg.BarPins, func(b barSlot) string { return b.name })
+	m.top, m.bottom = len(cfg.BarPins.Top), len(cfg.BarPins.Bottom)
 	for i := range m.bars {
 		state := &m.bars[i].state
 		if len(state.Phases) > 0 && state.Value > 0 && state.PhaseIndex == 0 {

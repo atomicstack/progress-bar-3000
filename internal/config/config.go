@@ -122,6 +122,7 @@ func ParseDetail(s string) ([]DetailKey, error) {
 type Config struct {
 	Bars            []Bar
 	BarSort         BarSort
+	BarPins         BarPins
 	CompleteOn      string
 	ResizePane      func(rows int) error
 	Total           int
@@ -153,6 +154,9 @@ type Config struct {
 func (c Config) Validate() error {
 	if err := c.BarSort.Validate(); err != nil {
 		return fmt.Errorf("--bar-sort: %w", err)
+	}
+	if err := c.BarPins.Validate(c.Bars); err != nil {
+		return err
 	}
 	if err := ValidateCompletionBar(c.Bars, c.CompleteOn); err != nil {
 		return err

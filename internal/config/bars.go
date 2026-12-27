@@ -1,7 +1,9 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -29,6 +31,54 @@ func (s BarSort) Validate() error {
 type Bar struct {
 	Name   string
 	Phases []string
+}
+
+type BarPins struct {
+	Top, Bottom []string
+}
+
+func (p BarPins) Validate(bars []Bar) error {
+	if len(p.Top)+len(p.Bottom) == 0 {
+		return nil
+	}
+	available := make(map[string]bool, len(bars))
+	if len(bars) == 0 {
+		available["main"] = true
+	}
+	for _, b := range bars {
+		available[b.Name] = true
+	}
+	for _, names := range [][]string{p.Top, p.Bottom} {
+		for _, name := range names {
+			free, declared := available[name]
+			if !declared {
+				return fmt.Errorf("cannot pin undeclared bar %q", name)
+			}
+			if !free {
+				return fmt.Errorf("bar %q is pinned more than once", name)
+			}
+			available[name] = false
+		}
+	}
+	return nil
+}
+
+// ApplyPins keeps the renderer and tmux's initial frame check in sync.
+// Negative and positive ranks surround the already sorted, unpinned bars.
+func ApplyPins[T any](bars []T, pins BarPins, name func(T) string) {
+	if len(pins.Top)+len(pins.Bottom) == 0 {
+		return
+	}
+	rank := make(map[string]int, len(pins.Top)+len(pins.Bottom))
+	for i, n := range pins.Top {
+		rank[n] = i - len(pins.Top)
+	}
+	for i, n := range pins.Bottom {
+		rank[n] = i + 1
+	}
+	slices.SortStableFunc(bars, func(a, b T) int {
+		return cmp.Compare(rank[name(a)], rank[name(b)])
+	})
 }
 
 func ValidateCompletionBar(bars []Bar, name string) error {

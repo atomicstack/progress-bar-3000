@@ -22,3 +22,14 @@ func TestRejectMalformedBarOrderEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestBarPinsInvalid(t *testing.T) {
+	for _, line := range []string{
+		"@pin-top", "@pin-bottom a b", "@unpin x,y", "@bar main @pin-top job", "@bar-index 1 @unpin job",
+		`{"type":"pin_top"}`, `{"type":"pin_bottom","bar_index":1}`, `{"type":"unpin","bar":"job","index":1}`,
+	} {
+		if _, err := ParseLine(config.InputModeAuto, line); err == nil {
+			t.Errorf("accepted %q", line)
+		}
+	}
+}

@@ -24,6 +24,7 @@ events (one string each):
 - "@set-phases a,b,c" must be the first event of the first call: it opens the pane with that plan. sending it later replaces the plan and resets progress.
 - "@set-total N" sets the denominator (defaults to the phase count).
 - for named bars, "@sort-bars index", "@sort-bars name", "@sort-bars newest-first" or "@sort-bars oldest-first" sets automatic ordering. "@move-bar NAME INDEX" switches to manual order (zero-based). use names to target workers after sorting.
+- "@pin-top NAME" and "@pin-bottom NAME" keep bars outside the sorted rows. "@unpin NAME" returns one to the active order. unpin a bar before moving it.
 - "@value N" sets absolute progress; "@tick [N]" / "@inc N" add completed work.
 - "@phase-name NAME" / "@phase INDEX" selects a phase (zero-based index).
 - "@set-subphases x,y" / "@subphase-name x" / "@subphase INDEX" manage the current phase's children.
@@ -39,6 +40,7 @@ type Runtime = {
   binary: string
   format: string
   barSort: string
+  pinMain: string
   // one batch at a time: two parallel calls must not both open a pane.
   busy: Promise<void> | null
 }
@@ -210,6 +212,12 @@ async function openPane($: EngineInterface, bin: string, phases: string, rt: Run
   if (rt.barSort !== '') {
     args.push('--bar-sort', rt.barSort)
   }
+  if (rt.pinMain !== '') {
+    if (rt.pinMain !== 'top' && rt.pinMain !== 'bottom') {
+      throw new Error('pinMain must be top, bottom or empty')
+    }
+    args.push(`--pin-${rt.pinMain}`, 'main')
+  }
   const started = await $.process.run(args, { timeoutMs: 15_000 })
   if (started.exitCode !== 0) {
     throw failure('tmux-start', started)
@@ -302,6 +310,7 @@ export const register: Register = (on, options) => {
     binary: typeof options.binary === 'string' ? options.binary.trim() : '',
     format: typeof options.format === 'string' ? options.format : '',
     barSort: typeof options.barSort === 'string' ? options.barSort.trim() : '',
+    pinMain: typeof options.pinMain === 'string' ? options.pinMain.trim() : '',
     busy: null,
   }
 

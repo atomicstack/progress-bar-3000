@@ -4,6 +4,12 @@
   "description": "drives the progress-bar-3000 renderer in a two-row tmux pane below claude code, through a tool the model calls",
   "types": "./types/index.d.ts",
   "userConfig": {
+    "pinMain": {
+      "type": "string",
+      "title": "pin the main bar",
+      "description": "keep main at the top or bottom while workers sort. use top, bottom or leave empty for no pin.",
+      "default": ""
+    },
     "barSort": {
       "type": "string",
       "title": "bar order",

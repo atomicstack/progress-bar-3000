@@ -94,11 +94,11 @@ func parseControlLine(line string) (Event, error) {
 			return Event{}, err
 		}
 		return Event{Kind: KindAddBar, Bar: b.Name, Phases: b.Phases}, nil
-	case "remove-bar":
+	case "remove-bar", "pin-top", "pin-bottom", "unpin":
 		if err := config.ValidateBarName(rest); err != nil {
 			return Event{}, err
 		}
-		return Event{Kind: KindRemoveBar, Bar: rest}, nil
+		return Event{Kind: Kind(strings.ReplaceAll(command, "-", "_")), Bar: rest}, nil
 	case "tick":
 		if rest == "" {
 			return Event{Kind: KindTick, Amount: 1}, nil
@@ -261,6 +261,11 @@ func (payload jsonEvent) event() (Event, error) {
 			return Event{}, fmt.Errorf("sort_bars requires by and applies to all bars")
 		}
 		return sortBarsEvent(*payload.By)
+	case string(KindPinTop), string(KindPinBottom), string(KindUnpin):
+		if payload.Bar == nil || payload.BarIndex != nil || payload.Index != nil {
+			return Event{}, fmt.Errorf("%s requires a bar name and no index", payload.Type)
+		}
+		return Event{Kind: Kind(payload.Type)}, nil
 	case string(KindMoveBar):
 		if payload.Bar == nil || payload.BarIndex != nil || payload.Index == nil || *payload.Index < 0 {
 			return Event{}, fmt.Errorf("move_bar requires bar and a nonnegative destination index")

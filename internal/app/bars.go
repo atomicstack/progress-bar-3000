@@ -56,6 +56,8 @@ func (m *Model) planEvents(events []input.Event) ([]*bar, error) {
 		}
 		targets[i] = order.bars[index].bar
 		switch e.Kind {
+		case input.KindPinTop, input.KindPinBottom, input.KindUnpin:
+			order.pin(index, e.Kind)
 		case input.KindMoveBar:
 			if err := order.move(index, e.MoveTo); err != nil {
 				return nil, err
@@ -64,7 +66,7 @@ func (m *Model) planEvents(events []input.Event) ([]*bar, error) {
 			if targets[i].name == m.cfg.CompleteOn {
 				return nil, fmt.Errorf("cannot remove completion bar %q", e.Bar)
 			}
-			order.bars = slices.Delete(order.bars, index, index+1)
+			order.remove(index)
 		case input.KindReset:
 			order.sequence++
 			order.bars[index].started = order.sequence
@@ -106,7 +108,7 @@ func (m *Model) applyEvents(events []input.Event, at time.Time) ([]string, error
 			if m.cfg.CompleteOn == "" {
 				m.completionFired = false
 			}
-		case input.KindRemoveBar, input.KindSortBars, input.KindMoveBar:
+		case input.KindRemoveBar, input.KindSortBars, input.KindMoveBar, input.KindPinTop, input.KindPinBottom, input.KindUnpin:
 			// Already handled by planEvents.
 		default:
 			m.applyEvent(target, e, at)

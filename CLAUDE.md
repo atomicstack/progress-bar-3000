@@ -50,7 +50,7 @@ Top-down flow on every run:
 
 - `internal/app/bars.go` resolves every target in batch order before applying any events. the renderer owns a slice of bars, each with a separate `progress.State`, animation history and phase scroll offset. templates are shared. use `%{bar}` and `%{bar-index}` for identity.
 - `--complete-on NAME` chooses the sole completion owner. otherwise all active bars must finish. named runs evaluate the final batch state before acknowledging and starting the hook.
-- `internal/app/order.go` tracks declaration and start sequence independently of display position. plan moves and sorts on a copy of the slot list and keep event targets attached to the original bar state. only reset-driven automatic sorting waits for the end of a batch.
+- `internal/app/order.go` tracks declaration and start sequence independently of display position. plan moves and sorts on a copy of the slot list and keep event targets attached to the original bar state. only reset-driven automatic sorting waits for the end of a batch. pin counts delimit the unpinned rows for sorting and moves. keep startup pin order identical in the renderer and tmux frame check with `config.ApplyPins`.
 - `tmux-start` passes the named plans and row templates to the renderer. when membership changes, `internal/cli/resize.go` verifies the tmux server, child pane and renderer PID before resizing. check the same row count at startup and on resize.
 
 ### Key invariants

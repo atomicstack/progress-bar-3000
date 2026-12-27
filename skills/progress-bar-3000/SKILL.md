@@ -54,6 +54,7 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 |---|---|---|
 | `tmux-start --bar NAME[=a,b]` | single `main` | repeat for independent named bars |
 | `tmux-start --bar-sort MODE` | `index` | `index` for declaration order, `name` for text order, `newest-first` or `oldest-first` for age |
+| `tmux-start --pin-top NAME` / `--pin-bottom NAME` | none | keep named bars above or below the sorted rows (repeatable, checkout build) |
 | `tmux-start --complete-on NAME` | all bars | select the bar that triggers cleanup |
 | `tmux-start --detail-format TEMPLATE` | `%{phases}` | repeat for additional rows, empty for compact mode |
 | `send --bar NAME` / `send --bar-index N` | unset | select a bar for the entire batch |
@@ -127,6 +128,23 @@ bar first. `oldest-first` puts the oldest bar first. a manual move uses a zero-b
 sorting until the next `@sort-bars`. explicit changes affect subsequent
 events immediately. reset-driven movement happens at the end of the batch.
 ordering leaves progress, phase plans and completion ownership intact.
+
+### pinning a run above workers
+
+pinning requires a build from this checkout. omit pin flags and events with v0.8.1.
+
+```sh
+progress-bar-3000 tmux-start --bar run=prepare,process,review --bar worker-a --bar worker-b --pin-top run --bar-sort newest-first --complete-on run
+```
+
+keep the returned handles. `--pin-top run` controls placement and
+`--complete-on run` controls cleanup. for a single opening plan with
+`--phases`, use `--pin-top main` before adding workers. repeat either
+`--pin-top` or `--pin-bottom` with distinct names in display order.
+
+send `@pin-top NAME`, `@pin-bottom NAME` or `@unpin NAME` without a sender
+selector. only unpinned bars sort or move, but indices include pinned bars.
+use names across changes. removing a bar clears its pin.
 
 ## running inside tmux
 

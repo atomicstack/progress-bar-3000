@@ -42,6 +42,7 @@ type tmuxStartOptions struct {
 	barSpecs          []string
 	bars              []config.Bar
 	barSort           config.BarSort
+	barPins           config.BarPins
 	completeOn        string
 	details           []string
 	rowsPerBar        int
@@ -89,7 +90,7 @@ func newTmuxStartCommandWith(deps tmuxDependencies) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&options.phases, "phases", "", "comma-separated phase names for a single bar")
 	cmd.Flags().StringArrayVar(&options.barSpecs, "bar", nil, "named bar with optional phases, e.g. api=build,test (repeatable)")
-	addBarSortFlag(cmd, &options.barSort)
+	addBarOrderFlags(cmd, &options.barSort, &options.barPins)
 	cmd.Flags().StringVar(&options.completeOn, "complete-on", "", "bar that triggers auto-close (default all bars)")
 	cmd.Flags().StringArrayVar(&options.details, "detail-format", []string{"%{phases}"}, "detail row per bar (repeatable, empty for compact layout)")
 	cmd.MarkFlagsMutuallyExclusive("bar", "phases")
@@ -135,6 +136,10 @@ func (options *tmuxStartOptions) validate(totalSet bool) ([]string, error) {
 			options.total = len(phases)
 		}
 	}
+	if err := options.barPins.Validate(options.bars); err != nil {
+		return nil, err
+	}
+	config.ApplyPins(options.bars, options.barPins, func(b config.Bar) string { return b.Name })
 	if err := config.ValidateCompletionBar(options.bars, options.completeOn); err != nil {
 		return nil, err
 	}
@@ -244,6 +249,12 @@ func startTmux(
 	}
 	for _, spec := range options.barSpecs {
 		args = append(args, "--bar", spec)
+	}
+	for _, name := range options.barPins.Top {
+		args = append(args, "--pin-top", name)
+	}
+	for _, name := range options.barPins.Bottom {
+		args = append(args, "--pin-bottom", name)
 	}
 	if options.completeOn != "" {
 		args = append(args, "--complete-on", options.completeOn)

@@ -551,10 +551,39 @@ manual order, so new bars append and resets stay in place until the next
 `@sort-bars`. sorting preserves each bar's state and completion owner.
 
 `%{bar-index}` and `--bar-index` refer to the current display position.
-explicit sorts and moves affect later events in the same batch. automatic
+explicit sorts, moves and pins affect later events in the same batch. automatic
 movement after `@reset`, `@set-phases` or JSON `reset` waits until the end of
 the batch so an indexed worker reset and its following updates stay together.
 use a name to keep targeting the same worker across batches.
+
+### pinning bars
+
+build from this checkout for pinning support. v0.8.1 supports sorting only.
+to keep the run above the workers and a summary below them, use the same
+flags with the renderer or `tmux-start`.
+
+```sh
+handles=$(./progress-bar-3000 tmux-start \
+  --bar run=prepare,process,review --bar worker-a --bar worker-b --bar summary \
+  --pin-top run --pin-bottom summary --bar-sort newest-first --complete-on run)
+sock=$(printf '%s\n' "$handles" | jq -r .socket)
+./progress-bar-3000 send --socket-path "$sock" '@bar worker-a @reset'
+./progress-bar-3000 send --socket-path "$sock" '@pin-top worker-b'
+./progress-bar-3000 send --socket-path "$sock" '@unpin worker-b' '@sort-bars name'
+```
+
+- repeat either flag to pin several bars. each group reads from top to
+  bottom in flag order. declare each name once with `--bar` and pin it at
+  most once at startup. with a single implicit bar, use `--pin-top main`
+  to keep it above workers added later.
+- a live pin appends the bar to the requested group. pinning it to the
+  same edge again leaves its position unchanged. removing a bar clears
+  its pin. resets and sorts preserve pins, including the bar's detail rows.
+- `@unpin NAME` returns the bar to the active sort order. in manual order
+  it rejoins the unpinned rows at the edge it left. `@move-bar` requires
+  both the bar and its destination to be unpinned. indices count every bar.
+- pinning only affects placement. use `--complete-on` separately to
+  choose which bar triggers auto-close.
 
 ### adding, removing and addressing bars
 
@@ -600,6 +629,7 @@ run `./progress-bar-3000 --help` for the short form. renderer flags are optional
 | `--current N` | `0` | starting value. |
 | `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) in declaration order. |
 | `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name`, `newest-first` or `oldest-first`. |
+| `--pin-top NAME`, `--pin-bottom NAME` | none | [pin bars](#pinning-bars) above or below the sorted rows (repeatable). |
 | `--complete-on NAME` | all bars | select one bar to trigger completion. |
 | `--phase-file PATH` | | load the phase plan from a file before any events arrive. see [Phase files](#phase-files). |
 | `--phase NAME` | | select the starting phase by name. only meaningful together with `--phase-file`. |
@@ -709,8 +739,10 @@ rest of the line is the argument. amounts may be fractional.
 | `@reset` | none | reset progress as above without changing the phase plan or total; re-arm the completion hook if this bar controls completion. |
 | `@on-complete <command>` | shell command, optional | replace the completion hook; no command clears it. |
 | `@add-bar NAME[=a,b]` | unique name and optional plan | insert a fresh bar at zero in the active order. |
-| `@sort-bars MODE` | `index`, `name`, `newest-first`, `oldest-first` | sort all bars now and keep that order active. |
-| `@move-bar NAME INDEX` | name and zero-based destination | move one bar and switch to manual order. |
+| `@sort-bars MODE` | `index`, `name`, `newest-first`, `oldest-first` | sort unpinned bars now and keep that order active. |
+| `@move-bar NAME INDEX` | name and zero-based destination | move an unpinned bar and switch to manual order. |
+| `@pin-top NAME`, `@pin-bottom NAME` | name | [pin a bar](#pinning-bars) above or below the sorted bars. |
+| `@unpin NAME` | name | return a bar to the active order. |
 | `@remove-bar NAME` | name | discard that bar and its state. |
 | `@bar NAME EVENT`, `@bar-index N EVENT` | selector and event | route a progress event, e.g. `@bar api @reset`. |
 
@@ -730,6 +762,7 @@ progress events accept either `bar` (name) or `bar_index` (zero-based).
 | `add_bar` | `bar`, optional `total` and `phases` | insert a named bar, optionally with a structured phase plan. |
 | `sort_bars` | `by` (string) | change the active order, e.g. `{"type":"sort_bars","by":"name"}`. |
 | `move_bar` | `bar` and `index` | move a bar, e.g. `{"type":"move_bar","bar":"run","index":0}`. |
+| `pin_top`, `pin_bottom`, `unpin` | `bar` | change a pin by name, e.g. `{"type":"pin_top","bar":"run"}`. |
 | `remove_bar` | `bar` | remove a bar by name. |
 | `tick` | `amount` (float, `0` or absent means `1`), optional `label`, `phase`, `subphase` (strings) | add `amount` to the value and, if `label` is non-empty, set the label. |
 | `value` | `value` (float), optional `phase`, `subphase` (strings) | set the absolute value. |
@@ -1037,6 +1070,7 @@ the command prints json handles: `pane`, `socket`, `pid`, and `window`. retain t
 | `--phases a,b,c` | required without `--bar` | nonempty comma-separated phase names |
 | `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) instead of `--phases` |
 | `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name`, `newest-first` or `oldest-first` |
+| `--pin-top NAME`, `--pin-bottom NAME` | none | [pin bars](#pinning-bars) above or below the sorted rows (repeatable). |
 | `--complete-on NAME` | all bars | select the bar that closes the pane |
 | `--total N` | phase count | positive work total |
 | `--width WIDTH` | `full` | full viewport row, automatic `0`, or positive columns |

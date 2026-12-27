@@ -181,3 +181,11 @@ test('the command reports the pane and closes it', async ($, on) => {
   expect(await runCommand($, 'close')).toEqual({ text: 'closed pane %7' })
   expect(world.alive).toBe(false)
 })
+
+test('pinMain pins the opening bar and live pins pass through in order', { options: { pinMain: 'top' } }, async ($, on) => {
+  const world = fakeHost(on)
+  const events = ['@add-bar worker=build,test', '@pin-bottom worker', '@unpin main', '@pin-top worker']
+  await $.tool.call({ tool: TOOL, events: ['@set-phases a,b', ...events] })
+  expect(named(world, BIN, 'tmux-start')[0]?.slice(-2)).toEqual(['--pin-top', 'main'])
+  expect(named(world, BIN, 'send')[0]?.slice(-events.length)).toEqual(events)
+})

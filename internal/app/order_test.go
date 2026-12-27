@@ -87,3 +87,70 @@ func TestBarOrderPreservesWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBarPinsLive(t *testing.T) {
+	m := orderModel()
+	requireOrder(t, &m, "0 beta 0\n1 alpha 1\n2 zulu 0",
+		"@sort-bars name", "@pin-top beta", "@pin-bottom zulu", "@bar-index 1 @tick")
+	requireOrder(t, &m, "0 beta 0\n1 aardvark 0\n2 alpha 1\n3 zulu 0", "@add-bar aardvark")
+	requireOrder(t, &m, "0 beta 0\n1 alpha 2\n2 aardvark 0\n3 zulu 0",
+		"@sort-bars newest-first", "@bar-index 2 @reset", "@bar-index 2 @value 2", "@bar zulu @reset")
+	requireOrder(t, &m, "0 beta 0\n1 aardvark 0\n2 alpha 2\n3 zulu 0", "@sort-bars oldest-first")
+	requireOrder(t, &m, "0 aardvark 0\n1 alpha 2\n2 zulu 0\n3 beta 0",
+		`{"type":"pin_top","bar":"aardvark"}`, `{"type":"pin_bottom","bar":"beta"}`, "@pin-bottom zulu")
+	requireOrder(t, &m, "0 aardvark 0\n1 alpha 2\n2 beta 0\n3 zulu 0",
+		"@sort-bars index", `{"type":"unpin","bar":"beta"}`)
+	requireOrder(t, &m, "0 zulu 0\n1 alpha 2\n2 beta 0\n3 aardvark 0",
+		"@unpin aardvark", "@unpin zulu", "@unpin zulu")
+}
+
+func TestBarPinsManualAndRemoval(t *testing.T) {
+	m := orderModel()
+	requireOrder(t, &m, "0 beta 0\n1 zulu 0\n2 alpha 0", "@pin-top beta", "@pin-bottom alpha")
+	for _, bad := range []string{"@move-bar beta 1", "@move-bar zulu 0", "@move-bar zulu 2", "@pin-bottom unknown", "@unpin unknown"} {
+		if err := barBatch(t, &m, "@bar zulu @tick", bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	requireOrder(t, &m, "0 beta 0\n1 new 0\n2 zulu 0\n3 alpha 0", "@add-bar new", "@move-bar new 1")
+	requireOrder(t, &m, "0 beta 0\n1 new 0\n2 zulu 0\n3 extra 0\n4 alpha 0", "@add-bar extra")
+	requireOrder(t, &m, "0 new 0\n1 zulu 0\n2 extra 0\n3 alpha 0\n4 beta 0",
+		"@remove-bar beta", "@remove-bar alpha", "@add-bar alpha", "@add-bar beta")
+	if err := barBatch(t, &m, "@pin-top zulu", "@pin-bottom extra", "@move-bar alpha 0"); err == nil {
+		t.Fatal("accepted move into pinned position")
+	}
+	requireOrder(t, &m, "0 alpha 0\n1 beta 0\n2 extra 0\n3 new 0\n4 zulu 0", "@sort-bars name")
+}
+
+func TestBarPinsCompletionOwner(t *testing.T) {
+	m := NewModel(config.Config{Format: "%{bar} %{value}", Bars: []config.Bar{{Name: "run"}, {Name: "job"}}, CompleteOn: "run", OnComplete: "true"}, progress.State{Total: 1})
+	requireOrder(t, &m, "job 1\nrun 0", "@pin-bottom run", "@pin-top job", "@bar-index 0 @tick")
+	if m.hooks.tail != nil {
+		t.Fatal("pinned worker closed pane")
+	}
+	if err := barBatch(t, &m, "@remove-bar run"); err == nil {
+		t.Fatal("removed completion owner")
+	}
+	if err := barBatch(t, &m, "@bar-index 1 @tick"); err != nil || m.hooks.tail == nil {
+		t.Fatalf("completion owner lost: %v", err)
+	}
+	if err := m.hooks.wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBarPinsUnpinDuringReset(t *testing.T) {
+	m := orderModel()
+	// Unpinning an older bar should not move the resetting worker mid-batch.
+	requireOrder(t, &m, "0 alpha 7\n1 beta 0\n2 zulu 0",
+		"@sort-bars newest-first", "@pin-bottom zulu", "@bar-index 1 @reset", "@unpin zulu", "@bar-index 1 @value 7")
+}
+
+func TestBarPinsImplicitMain(t *testing.T) {
+	m := NewModel(config.Config{
+		Format: "%{bar-index} %{bar} %{value}", BarSort: config.SortNewestFirst,
+		BarPins: config.BarPins{Top: []string{"main"}},
+	}, progress.State{Total: 10})
+	requireOrder(t, &m, "0 main 3\n1 job 0", "@value 3", "@add-bar job")
+	requireOrder(t, &m, "0 job 0\n1 main 3", "@unpin main")
+}
