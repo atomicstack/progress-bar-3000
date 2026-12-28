@@ -25,7 +25,7 @@ events (one string each):
 - "@set-total N" sets the denominator (defaults to the phase count).
 - for named bars, "@sort-bars index", "@sort-bars name", "@sort-bars newest-first" or "@sort-bars oldest-first" sets automatic ordering. "@move-bar NAME INDEX" switches to manual order (zero-based). use names to target workers after sorting.
 - "@pin-top NAME" and "@pin-bottom NAME" keep bars outside the sorted rows. "@unpin NAME" returns one to the active order. unpin a bar before moving it.
-- with live formatting support, "@format TEMPLATE" replaces the first row and "@detail-format TEMPLATE" replaces detail rows. omit the detail template to clear them. prefix with "@bar NAME" to override one bar. "@bar NAME @reset-format" restores inheritance. "@reset-format" restores shared startup defaults.
+- with v0.10.0 or newer, "@format TEMPLATE" replaces the first row and "@detail-format TEMPLATE" replaces detail rows. omit the detail template to clear them. prefix with "@bar NAME" to override one bar. "@bar NAME @reset-format" restores inheritance. "@reset-format" restores shared startup defaults.
 - "@value N" sets absolute progress; "@tick [N]" / "@inc N" add completed work.
 - "@phase-name NAME" / "@phase INDEX" selects a phase (zero-based index).
 - "@set-subphases x,y" / "@subphase-name x" / "@subphase INDEX" manage the current phase's children.

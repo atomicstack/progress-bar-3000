@@ -279,8 +279,7 @@ with `send`. formatting leaves progress and hook timing unchanged.
 
 ## changing live layouts
 
-use these commands only with a checkout build that supports live formatting
-on both ends. v0.9.0 supports startup templates only.
+use v0.10.0 or newer for both the sender and renderer.
 
 ```sh
 progress-bar-3000 send --socket-path "$sock" '@format %{bar} %p %{percent:2:7}'

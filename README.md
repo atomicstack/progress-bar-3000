@@ -25,27 +25,27 @@ show progress for one job or a whole set of workers in a terminal or tmux pane. 
 
 download a pre-built binary from [GitHub releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). Go and `make` are only needed when building from source. run it in a terminal on macos or linux; stdout must be a tty. a truecolour terminal gives the best results.
 
-| platform | v0.9.0 download |
+| platform | v0.10.0 download |
 |---|---|
-| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.9.0/progress-bar-3000_0.9.0_darwin_arm64.tar.gz) |
-| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.9.0/progress-bar-3000_0.9.0_darwin_amd64.tar.gz) |
-| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.9.0/progress-bar-3000_0.9.0_linux_amd64.tar.gz) |
-| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.9.0/progress-bar-3000_0.9.0_linux_arm64.tar.gz) |
+| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.10.0/progress-bar-3000_0.10.0_darwin_arm64.tar.gz) |
+| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.10.0/progress-bar-3000_0.10.0_darwin_amd64.tar.gz) |
+| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.10.0/progress-bar-3000_0.10.0_linux_amd64.tar.gz) |
+| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.10.0/progress-bar-3000_0.10.0_linux_arm64.tar.gz) |
 
 extract the matching archive. for example, on an apple silicon mac:
 
 ```sh
 mkdir -p progress-bar-3000
-tar -xzf progress-bar-3000_0.9.0_darwin_arm64.tar.gz -C progress-bar-3000
+tar -xzf progress-bar-3000_0.10.0_darwin_arm64.tar.gz -C progress-bar-3000
 cd progress-bar-3000
 ./progress-bar-3000 --version
 ./progress-bar-3000 --help
 ```
 
-each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.9.0/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
+each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.10.0/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
 
 ```sh
-archive=progress-bar-3000_0.9.0_darwin_arm64.tar.gz
+archive=progress-bar-3000_0.10.0_darwin_arm64.tar.gz
 awk -v archive="$archive" '$2 == archive' checksums.txt | shasum -a 256 -c -
 ```
 
@@ -96,6 +96,8 @@ make build
 `make build` stamps the binary with `git describe` output, so `--version` names the tag and commit it came from; override it with `make build VERSION=…`.
 
 ## recent changes
+
+- **v0.10.0** adds [live formatting](#changing-formats-at-runtime). change the first row or detail rows with `@format` and `@detail-format` for all bars or a single worker. `@reset-format` restores the inherited layout. JSON events support multiple detail rows, and tmux resizes the pane to fit.
 
 - **v0.9.0** adds [bar pinning](#pinning-bars). repeat `--pin-top NAME` and `--pin-bottom NAME` to keep bars in place while workers sort. change pins at runtime with `@pin-top`, `@pin-bottom` and `@unpin` or their JSON equivalents. the Claude Code mod adds `pinMain`.
 
@@ -528,8 +530,8 @@ index. set `--detail-format ''` for one row per bar, or repeat
 
 ### changing formats at runtime
 
-use a sender and renderer built from this checkout. v0.9.0 supports
-startup templates only. send these events over stdin or a socket.
+use v0.10.0 or newer for both the sender and renderer. send these events
+over stdin or a socket.
 
 ```sh
 handles=$(./progress-bar-3000 tmux-start --bar run=prepare,process,review \
