@@ -1,10 +1,16 @@
 package input
 
-import "progress-bar-3000/internal/config"
+import (
+	"progress-bar-3000/internal/config"
+	fmtx "progress-bar-3000/internal/format"
+)
 
 type Kind string
 
 const (
+	KindFormat       Kind = "format"
+	KindDetailFormat Kind = "detail_format"
+	KindResetFormat  Kind = "reset_format"
 	KindAddBar       Kind = "add_bar"
 	KindRemoveBar    Kind = "remove_bar"
 	KindSortBars     Kind = "sort_bars"
@@ -29,6 +35,7 @@ type Event struct {
 	Bar        string
 	BarIndex   *int
 	SortBy     config.BarSort
+	Templates  []fmtx.Template
 	MoveTo     int
 	Kind       Kind
 	Amount     float64

@@ -67,6 +67,13 @@ seven-column percentage with two decimal places and a rate with one.
 this option requires v0.7.0 or newer. see the
 [renderer templates](../README.md#format-templates) for all fields.
 
+with a renderer built from this checkout, [change live layouts](../README.md#changing-formats-at-runtime)
+by sending `@format %{bar} %p %{percent:2}` or
+`@bar worker @detail-format %{phase} | %{label}`. a bare `@detail-format`
+removes template rows. `@bar worker @reset-format` restores the shared
+layout. `@reset-format` restores the shared startup defaults and keeps
+individual overrides. v0.9.0 supports startup formats only.
+
 ## install
 
 the mod is named `progress-bar-3000`, the same as the skill plugin at the repo

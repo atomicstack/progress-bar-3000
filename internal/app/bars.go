@@ -6,84 +6,82 @@ import (
 	"time"
 
 	"progress-bar-3000/internal/config"
-	fmtx "progress-bar-3000/internal/format"
 	"progress-bar-3000/internal/input"
 )
-
-// A legacy bar keeps its progress and gets the name main when another bar joins.
-func (m *Model) enableNames() {
-	if m.named {
-		return
-	}
-	m.named = true
-	if len(m.cfg.Bars) == 0 && (m.cfg.Format == "%p %{percent}" || m.cfg.Format == "%p %{percent} %{phase}") {
-		m.template, _ = fmtx.Parse(config.NamedFormat)
-	}
-	if len(m.cfg.DetailFormats) == 0 && len(m.detail) == 0 {
-		if _, ok := m.template.TokenWidth("progress"); ok {
-			phases, _ := fmtx.Parse("%{phases}")
-			m.detailFormats = []fmtx.Template{phases}
-			m.hasPhases = true
-		}
-	}
-}
 
 // Resolve each event to a stable bar before changing any progress. Only the
 // slots are copied. A bad target or failed resize discards the entire plan.
 func (m *Model) planEvents(events []input.Event) ([]*bar, error) {
-	order := m.barOrder
-	order.bars = slices.Clone(m.bars)
+	plan := m.display
+	plan.bars = slices.Clone(m.bars)
 	targets := make([]*bar, len(events))
-	restarted := false
+	restarted, layoutChanged := false, false
 	for i, e := range events {
 		switch e.Kind {
 		case input.KindOnComplete:
 			continue
+		case input.KindFormat, input.KindDetailFormat, input.KindResetFormat:
+			layout := &plan.global
+			if e.Bar != "" || e.BarIndex != nil {
+				index, err := plan.target(e)
+				if err != nil {
+					return nil, err
+				}
+				layout = &plan.bars[index].overrides
+			}
+			layout.apply(e)
+			layoutChanged = true
+			continue
 		case input.KindSortBars:
-			order.sort(e.SortBy)
+			plan.sort(e.SortBy)
 			continue
 		case input.KindAddBar:
-			if order.index(e.Bar) >= 0 {
+			if plan.index(e.Bar) >= 0 {
 				return nil, fmt.Errorf("duplicate bar name %q", e.Bar)
 			}
 			targets[i] = &bar{name: e.Bar}
-			order.add(targets[i])
+			plan.add(targets[i])
+			plan.enableNames(m.cfg, len(m.detail))
+			layoutChanged = true
 			continue
 		}
-		index, err := order.target(e)
+		index, err := plan.target(e)
 		if err != nil {
 			return nil, err
 		}
-		targets[i] = order.bars[index].bar
+		targets[i] = plan.bars[index].bar
 		switch e.Kind {
 		case input.KindPinTop, input.KindPinBottom, input.KindUnpin:
-			order.pin(index, e.Kind)
+			plan.pin(index, e.Kind)
 		case input.KindMoveBar:
-			if err := order.move(index, e.MoveTo); err != nil {
+			if err := plan.move(index, e.MoveTo); err != nil {
 				return nil, err
 			}
 		case input.KindRemoveBar:
 			if targets[i].name == m.cfg.CompleteOn {
 				return nil, fmt.Errorf("cannot remove completion bar %q", e.Bar)
 			}
-			order.remove(index)
+			plan.remove(index)
+			layoutChanged = true
 		case input.KindReset:
-			order.sequence++
-			order.bars[index].started = order.sequence
+			plan.sequence++
+			plan.bars[index].started = plan.sequence
 			restarted = true
 		}
 	}
 	// Keep a reset and the following updates from send --bar-index together.
-	if restarted && (order.by == config.SortNewestFirst || order.by == config.SortOldestFirst) {
-		order.sort(order.by)
+	if restarted && (plan.by == config.SortNewestFirst || plan.by == config.SortOldestFirst) {
+		plan.sort(plan.by)
 	}
-	if m.cfg.ResizePane != nil && len(order.bars) != len(m.bars) {
-		rows := max(1, len(order.bars)*(1+len(m.detail)+len(m.detailFormats)))
-		if err := m.cfg.ResizePane(rows); err != nil {
-			return nil, err
+	if layoutChanged {
+		plan.refreshLayout(len(m.detail))
+		if m.cfg.ResizePane != nil && plan.height != m.height {
+			if err := m.cfg.ResizePane(plan.height); err != nil {
+				return nil, err
+			}
 		}
 	}
-	m.barOrder = order
+	m.display = plan
 	return targets, nil
 }
 
@@ -102,13 +100,13 @@ func (m *Model) applyEvents(events []input.Event, at time.Time) ([]string, error
 		case input.KindOnComplete:
 			m.cfg.OnComplete = e.Command
 		case input.KindAddBar:
-			m.enableNames()
 			e.Kind = input.KindReset
 			target.state.Apply(e, at)
 			if m.cfg.CompleteOn == "" {
 				m.completionFired = false
 			}
-		case input.KindRemoveBar, input.KindSortBars, input.KindMoveBar, input.KindPinTop, input.KindPinBottom, input.KindUnpin:
+		case input.KindRemoveBar, input.KindSortBars, input.KindMoveBar, input.KindPinTop, input.KindPinBottom, input.KindUnpin,
+			input.KindFormat, input.KindDetailFormat, input.KindResetFormat:
 			// Already handled by planEvents.
 		default:
 			m.applyEvent(target, e, at)

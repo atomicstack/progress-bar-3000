@@ -15,6 +15,9 @@ import (
 type barSlot struct {
 	*bar
 	added, started uint64
+	overrides      rowLayout
+	phasesWidth    int
+	hasPhases      bool
 }
 
 type barOrder struct {

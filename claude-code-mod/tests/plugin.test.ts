@@ -189,3 +189,16 @@ test('pinMain pins the opening bar and live pins pass through in order', { optio
   expect(named(world, BIN, 'tmux-start')[0]?.slice(-2)).toEqual(['--pin-top', 'main'])
   expect(named(world, BIN, 'send')[0]?.slice(-events.length)).toEqual(events)
 })
+
+test('live format events keep their templates and targets in a single batch', async ($, on) => {
+  const world = fakeHost(on)
+  const events = [
+    '@format %{bar} %p %{percent:2:7}',
+    '@add-bar worker',
+    '@bar worker @detail-format %{phase} | %{label}',
+    '{"type":"detail_format","bar":"worker","templates":["%{phases}","%{rate:1}"]}',
+    '@bar worker @reset-format',
+  ]
+  await $.tool.call({ tool: TOOL, events: ['@set-phases a,b', ...events] })
+  expect(named(world, BIN, 'send')).toEqual([[BIN, 'send', '--socket-path', '/tmp/pb-123/p.sock', '--', ...events]])
+})

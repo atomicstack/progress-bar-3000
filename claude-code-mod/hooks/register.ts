@@ -16,7 +16,7 @@ const MAX_EVENTS = 256
 
 const owned = atom({ plugin: 'progress-bar-3000', key: 'pane' } as const, null)
 
-const TOOL_DESCRIPTION = `drives a live progress bar in a two-row tmux pane below the conversation: a full-width gradient bar with the percentage, and one row showing the whole phase plan with the current phase highlighted.
+const TOOL_DESCRIPTION = `drives a live progress bar in a tmux pane below the conversation. the default layout has two rows, a full-width gradient bar with the percentage, and one row showing the whole phase plan with the current phase highlighted.
 
 use it for multi-phase tasks expected to take longer than 5-10 seconds. send a batch of events per call; the renderer validates the batch whole before anything applies, so an error changes nothing.
 
@@ -25,6 +25,7 @@ events (one string each):
 - "@set-total N" sets the denominator (defaults to the phase count).
 - for named bars, "@sort-bars index", "@sort-bars name", "@sort-bars newest-first" or "@sort-bars oldest-first" sets automatic ordering. "@move-bar NAME INDEX" switches to manual order (zero-based). use names to target workers after sorting.
 - "@pin-top NAME" and "@pin-bottom NAME" keep bars outside the sorted rows. "@unpin NAME" returns one to the active order. unpin a bar before moving it.
+- with live formatting support, "@format TEMPLATE" replaces the first row and "@detail-format TEMPLATE" replaces detail rows. omit the detail template to clear them. prefix with "@bar NAME" to override one bar. "@bar NAME @reset-format" restores inheritance. "@reset-format" restores shared startup defaults.
 - "@value N" sets absolute progress; "@tick [N]" / "@inc N" add completed work.
 - "@phase-name NAME" / "@phase INDEX" selects a phase (zero-based index).
 - "@set-subphases x,y" / "@subphase-name x" / "@subphase INDEX" manage the current phase's children.

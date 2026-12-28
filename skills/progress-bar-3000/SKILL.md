@@ -83,7 +83,7 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 
 use v0.7.0 or newer for multiple independent jobs. use the usual
 single bar for one job. with named bars, declare each plan at startup instead
-of passing `--phases`. the pane defaults to two rows per bar. the same
+of passing `--phases`. the pane defaults to two rows per bar. the initial
 `--format` and `--detail-format` templates repeat for every bar. for a compact
 layout use `--format '%{bar} %p %{percent:2:7} %{phase}' --detail-format ''`.
 
@@ -210,7 +210,7 @@ these examples assume `sock` is set in the same shell call; otherwise substitute
 
 ### subphases and combined updates
 
-one level of children appears after the current parent, such as `build [compile] › test › review`. `%{phase}` includes the child suffix and `%{subphase}` is the bare child name. keep the same layout per bar.
+one level of children appears after the current parent, such as `build [compile] › test › review`. `%{phase}` includes the child suffix and `%{subphase}` is the bare child name.
 
 ```sh
 progress-bar-3000 send --socket-path "$sock" '@phase-name build' '@set-subphases compile,link'
@@ -273,9 +273,29 @@ second number sets minimum columns (0–1024) including any suffix.
 `%{value:2}` and `%{rate:1:8}` use the same syntax. the defaults are whole
 percentages, whole values and two decimals for rates.
 
-set the template at startup. the renderer also accepts these tokens in
+the renderer also accepts these tokens in
 `--detail-format` when run directly. send the original fractional values
 with `send`. formatting leaves progress and hook timing unchanged.
+
+## changing live layouts
+
+use these commands only with a checkout build that supports live formatting
+on both ends. v0.9.0 supports startup templates only.
+
+```sh
+progress-bar-3000 send --socket-path "$sock" '@format %{bar} %p %{percent:2:7}'
+progress-bar-3000 send --socket-path "$sock" --bar worker '@format %{bar} %p %{value}/%{total}' '@detail-format %{phase} | %{label}'
+progress-bar-3000 send --socket-path "$sock" --json '{"type":"detail_format","bar":"worker","templates":["%{phases}","%{rate:1}"]}'
+progress-bar-3000 send --socket-path "$sock" --bar worker '@reset-format'
+```
+
+without a selector, change the defaults for current and future bars. target
+a name or display index to override the first row or the detail list
+independently. a bare `@detail-format` hides template rows. use
+`@reset-format` on a worker to inherit both defaults again or globally to
+restore startup defaults while retaining overrides. use single-line
+templates. tmux adjusts pane height after a batch. layout changes preserve
+progress and completion hooks.
 
 ## socket mode without tmux
 

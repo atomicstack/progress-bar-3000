@@ -40,14 +40,11 @@ type bar struct {
 }
 
 type Model struct {
-	barOrder
-	named           bool
+	display
 	hooks           *completionHooks
 	completionFired bool
 	cfg             config.Config
-	template        fmtx.Template
 	detail          []config.DetailKey
-	detailFormats   []fmtx.Template
 	frame           int
 	elapsed         float64
 	// now is the wall-clock time of the latest frame; %{timer} is
@@ -56,13 +53,7 @@ type Model struct {
 	// termWidth is the column count from the latest tea.WindowSizeMsg; zero
 	// until one arrives, in which case automatic widths assume 80 columns.
 	termWidth int
-	// hasPhases reports whether any template uses %{phases}; phasesWidth is
-	// that token's width prefix (0 = use the terminal width). phasesOffset
-	// lerps toward phasesTarget each frame so the strip slides rather than
-	// jumps when the current phase moves out of view.
-	hasPhases   bool
-	phasesWidth int
-	err         error
+	err       error
 }
 
 const (
@@ -101,12 +92,10 @@ func NewModel(cfg config.Config, initial progress.State) Model {
 		detailFormats = append(detailFormats, t)
 	}
 	m := Model{
-		hooks:    &completionHooks{output: io.Discard},
-		cfg:      cfg,
-		template: tpl,
-
-		detail:        detail,
-		detailFormats: detailFormats,
+		hooks:   &completionHooks{output: io.Discard},
+		cfg:     cfg,
+		detail:  detail,
+		display: display{startup: rowLayout{first: &tpl, details: detailFormats}},
 	}
 	if len(cfg.Bars) == 0 {
 		m.add(&bar{name: "main", state: initial})
@@ -120,7 +109,7 @@ func NewModel(cfg config.Config, initial progress.State) Model {
 			}
 			m.add(&bar{name: spec.Name, state: state})
 		}
-		m.enableNames()
+		m.enableNames(cfg, len(detail))
 	}
 	m.sort(cfg.BarSort)
 	config.ApplyPins(m.bars, cfg.BarPins, func(b barSlot) string { return b.name })
@@ -131,15 +120,7 @@ func NewModel(cfg config.Config, initial progress.State) Model {
 			state.PhaseIndex = min(len(state.Phases)-1, max(0, int(state.Value)-1))
 		}
 	}
-	// The first %{phases} token decides the scroll budget; any later
-	// occurrences share the same offset.
-	for _, t := range append([]fmtx.Template{m.template}, m.detailFormats...) {
-		if width, ok := t.TokenWidth(phasesToken); ok {
-			m.hasPhases = true
-			m.phasesWidth = width
-			break
-		}
-	}
+	m.refreshLayout(len(detail))
 	return m
 }
 
@@ -198,7 +179,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				b.state.DisplayValue += gap * m.cfg.Lerp
 			}
-			m.advancePhasesOffset(b)
+			m.advancePhasesOffset(&m.bars[i])
 		}
 		m.runCompletionHook()
 		return m, nextFrameCmd(m.cfg.FPS)
@@ -218,11 +199,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // advancePhasesOffset recomputes the strip's target offset for the current
 // state and lerps the displayed offset toward it, snapping once close.
-func (m *Model) advancePhasesOffset(b *bar) {
-	if !m.hasPhases {
+func (m *Model) advancePhasesOffset(b *barSlot) {
+	if !b.hasPhases {
 		return
 	}
-	width := phasesBudget(m.phasesWidth, m.termWidth)
+	width := phasesBudget(b.phasesWidth, m.termWidth)
 	_, target := render.RenderPhases(phasesOptions(m.cfg, b.state, m.elapsed, m.now, int(math.Round(b.phasesOffset)), width))
 	b.phasesTarget = target
 	gap := float64(target) - b.phasesOffset
@@ -234,9 +215,11 @@ func (m *Model) advancePhasesOffset(b *bar) {
 }
 
 func (m Model) View() tea.View {
-	rows := make([]string, 0, len(m.bars)*(1+len(m.detail)+len(m.detailFormats)))
+	rows := make([]string, 0, m.height)
+	base := m.global.inherit(m.startup)
 	for i := range m.bars {
-		b := m.bars[i].bar
+		b := &m.bars[i]
+		layout := b.overrides.inherit(base)
 		resolver := resolver{
 			barName:      b.name,
 			barIndex:     i,
@@ -248,11 +231,11 @@ func (m Model) View() tea.View {
 			termWidth:    m.termWidth,
 			phasesOffset: int(math.Round(b.phasesOffset)),
 		}
-		rows = append(rows, renderTemplate(m.template, resolver))
+		rows = append(rows, renderTemplate(*layout.first, resolver))
 		for _, k := range m.detail {
 			rows = append(rows, detailRenderers[k](b.state))
 		}
-		for _, t := range m.detailFormats {
+		for _, t := range layout.details {
 			rows = append(rows, renderTemplate(t, resolver))
 		}
 	}

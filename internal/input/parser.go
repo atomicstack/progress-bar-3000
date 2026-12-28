@@ -74,6 +74,15 @@ func parseControlLine(line string) (Event, error) {
 	rest := strings.TrimSpace(strings.TrimPrefix(line, fields[0]))
 
 	switch command {
+	case "format":
+		return formatEvent(KindFormat, []string{rest})
+	case "detail-format":
+		return formatEvent(KindDetailFormat, []string{rest})
+	case "reset-format":
+		if rest != "" {
+			return Event{}, fmt.Errorf("@reset-format takes no arguments")
+		}
+		return Event{Kind: KindResetFormat}, nil
 	case "sort-bars":
 		return sortBarsEvent(config.BarSort(rest))
 	case "move-bar":
@@ -187,6 +196,8 @@ func parseControlLine(line string) (Event, error) {
 }
 
 type jsonEvent struct {
+	Template  *string           `json:"template"`
+	Templates []string          `json:"templates"`
 	By        *config.BarSort   `json:"by"`
 	Bar       *string           `json:"bar"`
 	BarIndex  *int              `json:"bar_index"`
@@ -234,6 +245,12 @@ func parseJSONEvent(line string) (Event, error) {
 }
 
 func (payload jsonEvent) event() (Event, error) {
+	if payload.Template != nil && payload.Type != string(KindFormat) && payload.Type != string(KindDetailFormat) {
+		return Event{}, fmt.Errorf("only format and detail_format accept template")
+	}
+	if payload.Templates != nil && payload.Type != string(KindDetailFormat) {
+		return Event{}, fmt.Errorf("only detail_format accepts templates")
+	}
 	if payload.By != nil && payload.Type != string(KindSortBars) {
 		return Event{}, fmt.Errorf("only sort_bars accepts by")
 	}
@@ -256,6 +273,21 @@ func (payload jsonEvent) event() (Event, error) {
 	}
 
 	switch payload.Type {
+	case string(KindFormat), string(KindDetailFormat), string(KindResetFormat):
+		if payload.Index != nil {
+			return Event{}, fmt.Errorf("%s uses bar or bar_index, not index", payload.Type)
+		}
+		if payload.Type == string(KindResetFormat) {
+			return Event{Kind: KindResetFormat}, nil
+		}
+		if (payload.Template == nil) == (payload.Templates == nil) {
+			return Event{}, fmt.Errorf("%s requires a template or a detail row list", payload.Type)
+		}
+		rows := payload.Templates
+		if payload.Template != nil {
+			rows = []string{*payload.Template}
+		}
+		return formatEvent(Kind(payload.Type), rows)
 	case string(KindSortBars):
 		if payload.By == nil || payload.Bar != nil || payload.BarIndex != nil {
 			return Event{}, fmt.Errorf("sort_bars requires by and applies to all bars")

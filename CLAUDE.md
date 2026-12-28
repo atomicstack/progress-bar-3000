@@ -31,9 +31,9 @@ Top-down flow on every run:
    - constructs the Bubble Tea v2 program (`charm.land/bubbletea/v2`) from `NewModel(cfg, initial)`, pinned to the resolved colour profile with `tea.WithColorProfile` so the renderer never downsamples an explicit `--color-mode`, and writing through `withEraseRows` (`erase.go`)
    - spawns a goroutine that pulls lines from an `input.Source`, parses each via `input.ParseLine`, and forwards `eventMsg`s into the program
    - the source is one of: stdin reader, stdin null-source (when stdin is an interactive TTY — Bubble Tea owns those bytes for key input), or a Unix socket listener (`--socket-path`)
-3. `internal/app.Model` (`model.go`) implements `tea.Model`. `View()` returns a `tea.View` whose `Content` renders `cfg.Format` via the `fmtx` template, then appends:
+3. `internal/app.Model` (`model.go`) implements `tea.Model`. `View()` returns a `tea.View` whose `Content` renders the current first-row template for each bar, then appends:
    - one fixed row per key in `--detail` (`detailRenderers` map: phase/value/label)
-   - one templated row per `--detail-format` occurrence (parsed once in `NewModel`)
+   - one row per active detail template (compiled at startup or when a format event is parsed)
    - no trailing newline: `View()` returns exactly the rendered rows joined by `\n`, so a frame occupies only the rows it prints and fits a 2-row tmux pane. After `program.Run()` returns, `finalizeRenderedBlock` in `run.go` rewrites the block row by row (or erases it row by row for `--clear-on-exit`). It deliberately avoids `CSI J`, which tmux treats as a full clear from the home position and scrolls the old rows into history, leaving a duplicate bar. Bubble Tea v2's renderer itself emits `CSI J` from the block's top row on every full redraw (first frame, resize) and from its last row on shutdown, so `withEraseRows` rewrites each one into a DECSC / per-row erase / DECRC sequence before it reaches the terminal. It must keep the output's `Fd()` so Bubble Tea still sees a TTY and handles resizes.
    - the `phases` token (`%{phases}`) is rendered by `render.RenderPhases`; the model keeps a lerped scroll offset (`phasesOffset`/`phasesTarget`) and the terminal width from `tea.WindowSizeMsg` for its default budget.
 
@@ -48,10 +48,10 @@ Top-down flow on every run:
 
 ### named bars
 
-- `internal/app/bars.go` resolves every target in batch order before applying any events. the renderer owns a slice of bars, each with a separate `progress.State`, animation history and phase scroll offset. templates are shared. use `%{bar}` and `%{bar-index}` for identity.
+- `internal/app/bars.go` resolves every target in batch order before applying any events. the renderer owns a slice of bars, each with a separate `progress.State`, animation history and phase scroll offset. the display combines startup templates with global changes and per-slot overrides in `internal/app/layout.go`. a nil detail slice inherits rows and an empty slice hides them. use `%{bar}` and `%{bar-index}` for identity.
 - `--complete-on NAME` chooses the sole completion owner. otherwise all active bars must finish. named runs evaluate the final batch state before acknowledging and starting the hook.
 - `internal/app/order.go` tracks declaration and start sequence independently of display position. plan moves and sorts on a copy of the slot list and keep event targets attached to the original bar state. only reset-driven automatic sorting waits for the end of a batch. pin counts delimit the unpinned rows for sorting and moves. keep startup pin order identical in the renderer and tmux frame check with `config.ApplyPins`.
-- `tmux-start` passes the named plans and row templates to the renderer. when membership changes, `internal/cli/resize.go` verifies the tmux server, child pane and renderer PID before resizing. check the same row count at startup and on resize.
+- `tmux-start` passes the named plans and row templates to the renderer. when membership or layout changes, `internal/cli/resize.go` verifies the tmux server, child pane and renderer PID before resizing. check the same row count at startup and on resize.
 
 ### Key invariants
 

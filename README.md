@@ -13,7 +13,7 @@ show progress for one job or a whole set of workers in a terminal or tmux pane. 
 | [named bars](#named-bars) | give each worker its own value, total, phases, label, metadata, timer, rate and ETA. [add, reset or remove workers](#adding-removing-and-addressing-bars) while running. target updates by name or zero-based display index. |
 | [sorting and pinning](#sorting-and-moving-bars) | sort by declaration order, name, newest first or oldest first. change the order live, move individual bars or [pin bars](#pinning-bars) above or below the sorted workers. |
 | [phases and subphases](#sub-phases) | load text or JSON [phase files](#phase-files) or update plans live. show the active step and its child in a scrolling, highlighted [phase strip](#phase-strip). |
-| [layouts and numbers](#format-templates) | use compact rows or repeat [detail rows](#detail-rows) per bar. show fractional progress, set decimal places and align percentages, values and rates. choose a fixed width or follow terminal resizing. |
+| [layouts and numbers](#format-templates) | use compact rows or repeat [detail rows](#detail-rows) per bar. [change layouts live](#changing-formats-at-runtime) for all bars or a single worker. show fractional progress, set decimal places and align percentages, values and rates. choose a fixed width or follow terminal resizing. |
 | [appearance](#appearance) | choose from seven fill styles, custom backgrounds, gradients, ASCII and colour modes. combine [six tint animations](#tint-animations), adjust smoothing and frame rate, and optionally clear the display on exit. |
 | [input](#input-protocols) | count lines, read absolute values or mix control commands and JSON. use [`send`](#socket-mode) for acknowledged batches over a private socket. |
 | [tmux](#one-call-tmux-bootstrap) | open a pane with `tmux-start`, get JSON or shell handles, and resize the pane automatically as workers join and leave. close it when all bars finish or when one designated bar finishes. |
@@ -522,10 +522,50 @@ it has no special sorting or completion privileges. use `--pin-top run`
 for placement and `--complete-on run` for auto-close, together or separately.
 
 the default named layout uses `--width full`, `%{bar} %p %{percent}` and
-a `%{phases}` strip below each bar. the same template repeats in display
-order. use `%{bar}` for the name and `%{bar-index}` for the zero-based
+a `%{phases}` strip below each bar. bars start with the same templates. [override a single bar](#changing-formats-at-runtime) while running. use `%{bar}` for the name and `%{bar-index}` for the zero-based
 index. set `--detail-format ''` for one row per bar, or repeat
 `--detail-format` for additional rows. tmux templates are single-line.
+
+### changing formats at runtime
+
+use a sender and renderer built from this checkout. v0.9.0 supports
+startup templates only. send these events over stdin or a socket.
+
+```sh
+handles=$(./progress-bar-3000 tmux-start --bar run=prepare,process,review \
+  --bar worker-a=load,play --pin-top run --complete-on run)
+sock=$(printf '%s\n' "$handles" | jq -r .socket)
+
+# show two decimal places on all bars
+./progress-bar-3000 send --socket-path "$sock" '@format %{bar} %p %{percent:2:7}'
+
+# give the worker a count and a single detail row
+./progress-bar-3000 send --socket-path "$sock" --bar worker-a \
+  '@format %{bar} %p %{value}/%{total}' '@detail-format %{phase} | %{label}'
+
+# replace the worker's details with two rows in one update
+./progress-bar-3000 send --socket-path "$sock" --json \
+  '{"type":"detail_format","bar":"worker-a","templates":["%{phases}","%{rate:1} · ETA %e"]}'
+
+# hide the worker's detail rows, then restore its inherited layout
+./progress-bar-3000 send --socket-path "$sock" '@bar worker-a @detail-format'
+./progress-bar-3000 send --socket-path "$sock" '@bar worker-a @reset-format'
+```
+
+- without a selector, a formatting event sets the shared layout for current
+  and future bars. `@bar NAME`, `@bar-index N` and the matching `send` flags
+  target one bar. use names if workers can change position.
+- the first row and the list of detail templates inherit independently.
+  each command replaces one of these. a bare `@detail-format` clears the
+  template rows. keyed rows from `--detail` stay visible.
+- a targeted `@reset-format` drops both overrides for that bar. an
+  untargeted `@reset-format` restores the shared startup defaults and
+  keeps individual overrides. `@reset` resets progress and keeps the layout.
+  removing a bar discards its overrides.
+- use one line per template. the first row must be nonempty. tmux resizes
+  once for the final layout of a batch. if a template, target or resize
+  fails, `send` rejects the whole batch. formatting leaves progress,
+  timers, phase selections, sorting, pins and completion ownership intact.
 
 ### a run with reusable workers
 
@@ -781,13 +821,16 @@ rest of the line is the argument. amounts may be fractional.
 | `@set-phases a,b,c` | comma list | replace the phase plan **and reset** progress: value goes to 0, label and meta are cleared, rate samples are dropped. total is kept. an empty list keeps the existing plan but still resets. |
 | `@reset` | none | reset progress as above without changing the phase plan or total; re-arm the completion hook if this bar controls completion. |
 | `@on-complete <command>` | shell command, optional | replace the completion hook; no command clears it. |
+| `@format TEMPLATE` | nonempty template | [replace the first row](#changing-formats-at-runtime) globally or on the selected bar. |
+| `@detail-format [TEMPLATE]` | optional template | replace the detail templates with one row, or clear them when omitted. |
+| `@reset-format` | none | restore shared defaults or remove the selected bar's overrides. |
 | `@add-bar NAME[=a,b]` | unique name and optional plan | insert a fresh bar at zero in the active order. |
 | `@sort-bars MODE` | `index`, `name`, `newest-first`, `oldest-first` | sort unpinned bars now and keep that order active. |
 | `@move-bar NAME INDEX` | name and zero-based destination | move an unpinned bar and switch to manual order. |
 | `@pin-top NAME`, `@pin-bottom NAME` | name | [pin a bar](#pinning-bars) above or below the sorted bars. |
 | `@unpin NAME` | name | return a bar to the active order. |
 | `@remove-bar NAME` | name | discard that bar and its state. |
-| `@bar NAME EVENT`, `@bar-index N EVENT` | selector and event | route a progress event, e.g. `@bar api @reset`. |
+| `@bar NAME EVENT`, `@bar-index N EVENT` | selector and event | route a progress or formatting event, e.g. `@bar api @reset`. |
 
 `@set-phases` preserves an explicit total. without one, the number of phases
 is the effective total. use `@set-total` when the work count differs.
@@ -797,11 +840,14 @@ is the effective total. use `@set-total` when the work count differs.
 one json object per line. unknown fields are rejected, so keep payloads to
 the fields listed. fields default to their zero values unless marked required.
 `subphase` requires either `name` or `index`; `set_subphases` requires an array.
-progress events accept either `bar` (name) or `bar_index` (zero-based).
+progress and formatting events accept either `bar` (name) or `bar_index` (zero-based).
 `on_complete` is global and takes neither selector.
 
 | `type` | fields | effect |
 |---|---|---|
+| `format` | `template` | replace the first row, e.g. `{"type":"format","template":"%p %{percent:2}"}`. |
+| `detail_format` | `template` or `templates` | replace the detail rows with a string or an array of strings. use `""` or `[]` to clear. |
+| `reset_format` | optional selector | [reset the layout](#changing-formats-at-runtime), e.g. `{"type":"reset_format","bar":"worker-a"}`. |
 | `add_bar` | `bar`, optional `total` and `phases` | insert a named bar, optionally with a structured phase plan. |
 | `sort_bars` | `by` (string) | change the active order, e.g. `{"type":"sort_bars","by":"name"}`. |
 | `move_bar` | `bar` and `index` | move a bar, e.g. `{"type":"move_bar","bar":"run","index":0}`. |
@@ -885,8 +931,8 @@ detail rows always show the true value; only the bar glyphs lag.
 | anything else | copied through verbatim. |
 
 a `%` followed by anything other than `{`, a digit, `%`, or a known alias is
-an error, as is an unterminated `%{`. templates are validated at startup, so
-mistakes fail before the bar draws.
+an error, as is an unterminated `%{`. startup templates are validated before the first frame.
+[live changes](#changing-formats-at-runtime) are validated before the batch applies.
 
 ### tokens
 
@@ -1121,7 +1167,7 @@ the command prints json handles: `pane`, `socket`, `pid`, and `window`. retain t
 | `--output FORMAT` | `json` | `json` or `shell` |
 | `--timeout DURATION` | `10s` | maximum startup time |
 
-for two decimal places and a stable percentage width, set the format at startup.
+use this starting layout for two decimal places and a stable percentage width.
 
 ```sh
 ./progress-bar-3000 tmux-start --phases build,test,review --format '%p %{percent:2:7}'
@@ -1129,7 +1175,7 @@ for two decimal places and a stable percentage width, set the format at startup.
 
 bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it validates the inherited server PID and uses the socket from `TMUX` with `-S` for every tmux operation, including cleanup. malformed context or a replacement server fails before splitting. pane IDs are local to each server.
 
-`tmux-start` splits below the calling pane and verifies that the new pane belongs to the same window. the initial height is the number of bars times the rows per bar. adding or removing bars resizes the same pane. the defaults are `gradient-granular`, cycling tint and a `%{phases}` detail row per bar. `--clear-border-format` clears the new pane's border text and leaves the border line in place.
+`tmux-start` splits below the calling pane and verifies that the new pane belongs to the same window. the initial height is the number of bars times the rows per bar. adding or removing bars and [changing detail rows](#changing-formats-at-runtime) resize the same pane to the sum of all bar heights. the defaults are `gradient-granular`, cycling tint and a `%{phases}` detail row per bar. `--clear-border-format` clears the new pane's border text and leaves the border line in place.
 
 if the parent pane is missing, the agent may have inherited stale tmux variables after a pane closed or the server restarted. tmux can return an empty window id with exit zero; older binaries report `tmux returned an invalid parent window id ""`. refresh both `TMUX` and `TMUX_PANE` from the intended live pane in the agent/tool host's environment before retrying. do not substitute an arbitrary active pane. the [skill's recovery instructions](skills/progress-bar-3000/SKILL.md#stale-tmux-environment) include read-only diagnostic commands.
 
