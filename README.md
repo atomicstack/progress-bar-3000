@@ -939,6 +939,7 @@ progress and formatting events accept either `bar` (name) or `bar_index` (zero-b
 | `pin_top`, `pin_bottom`, `unpin` | `bar` | change a pin by name, e.g. `{"type":"pin_top","bar":"run"}`. |
 | `remove_bar` | `bar` | remove a bar by name. |
 | `tick` | `amount` (float, `0` or absent means `1`), optional `label`, `phase`, `subphase` (strings) | add `amount` to the value and, if `label` is non-empty, set the label. |
+| `increment` | required `amount` (float), optional `label` (string) | add the exact amount, including zero, and set the label if non-empty. e.g. `{"type":"increment","amount":0.5,"label":"loading"}`. |
 | `value` | `value` (float), optional `phase`, `subphase` (strings) | set the absolute value. |
 | `set_total` | `total` (int) | change the denominator. |
 | `phase` | `name` (string) or `index` (int, 0-based), optional `subphase` (string) | select a phase. `name` wins when both are present. a `phases` array on this event is rejected; use `reset` to change the plan. |
