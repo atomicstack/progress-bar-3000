@@ -25,29 +25,29 @@ show progress for one job or a whole set of workers in a terminal or tmux pane. 
 
 ## quick start
 
-download a pre-built binary from [GitHub releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). Go and `make` are only needed when building from source. interactive display requires a TTY on macOS or Linux. the current source also supports [non-interactive reports](#pipelines-and-validation). a truecolour terminal gives the best results.
+download a pre-built binary from [GitHub releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). Go and `make` are only needed when building from source. interactive display requires a TTY on macOS or Linux. v0.11.0 also supports [non-interactive reports](#pipelines-and-validation). a truecolour terminal gives the best results.
 
-| platform | v0.10.0 download |
+| platform | v0.11.0 download |
 |---|---|
-| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.10.0/progress-bar-3000_0.10.0_darwin_arm64.tar.gz) |
-| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.10.0/progress-bar-3000_0.10.0_darwin_amd64.tar.gz) |
-| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.10.0/progress-bar-3000_0.10.0_linux_amd64.tar.gz) |
-| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.10.0/progress-bar-3000_0.10.0_linux_arm64.tar.gz) |
+| macos, apple silicon | [darwin arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.11.0/progress-bar-3000_0.11.0_darwin_arm64.tar.gz) |
+| macos, intel | [darwin amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.11.0/progress-bar-3000_0.11.0_darwin_amd64.tar.gz) |
+| linux, x86-64 | [linux amd64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.11.0/progress-bar-3000_0.11.0_linux_amd64.tar.gz) |
+| linux, arm64 | [linux arm64](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.11.0/progress-bar-3000_0.11.0_linux_arm64.tar.gz) |
 
 extract the matching archive. for example, on an apple silicon mac:
 
 ```sh
 mkdir -p progress-bar-3000
-tar -xzf progress-bar-3000_0.10.0_darwin_arm64.tar.gz -C progress-bar-3000
+tar -xzf progress-bar-3000_0.11.0_darwin_arm64.tar.gz -C progress-bar-3000
 cd progress-bar-3000
 ./progress-bar-3000 --version
 ./progress-bar-3000 --help
 ```
 
-each archive contains the executable, readme, license, demos, example phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.10.0/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
+each archive contains the executable, readme, license, demos, example worker and phase files, agent skill/plugin files, and the claude code mod. [checksums.txt](https://github.com/atomicstack/progress-bar-3000/releases/download/v0.11.0/checksums.txt) contains sha256 hashes. from the download directory, verify the selected archive on macos:
 
 ```sh
-archive=progress-bar-3000_0.10.0_darwin_arm64.tar.gz
+archive=progress-bar-3000_0.11.0_darwin_arm64.tar.gz
 awk -v archive="$archive" '$2 == archive' checksums.txt | shasum -a 256 -c -
 ```
 
@@ -98,6 +98,8 @@ make build
 `make build` stamps the binary with `git describe` output, so `--version` names the tag and commit it came from; override it with `make build VERSION=…`.
 
 ## recent changes
+
+- **v0.11.0** adds [worker configuration](#configuring-a-run), live state queries, generation checks, retryable requests, lifecycle commands and independent tmux cleanup. [preview and validate](#pipelines-and-validation) configurations or stream a final plain or JSON report. use [new fields](#tokens), capped layouts, reduced motion and activity indicators to monitor larger jobs.
 
 - **v0.10.0** adds [live formatting](#changing-formats-at-runtime). change the first row or detail rows with `@format` and `@detail-format` for all bars or a single worker. `@reset-format` restores the inherited layout. JSON events support multiple detail rows, and tmux resizes the pane to fit.
 
@@ -486,7 +488,7 @@ complete example with a private socket directory and the acknowledged sender.
 
 ## configuring a run
 
-the commands in this section use the current source checkout. use `make build` first. the [worker example](testdata/workers.json) shows a pinned run with its own total, a reusable worker with a structured phase plan and two different layouts.
+use v0.11.0 or newer for these commands. build from source with `make build` or use the extracted release binary. the [worker example](testdata/workers.json) shows a pinned run with its own total, a reusable worker with a structured phase plan and two different layouts.
 
 ```sh
 ./progress-bar-3000 check --config testdata/workers.json
@@ -1272,7 +1274,7 @@ bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it validates the inhe
 
 if the parent pane is missing, the agent may have inherited stale tmux variables after a pane closed or the server restarted. tmux can return an empty window id with exit zero; older binaries report `tmux returned an invalid parent window id ""`. refresh both `TMUX` and `TMUX_PANE` from the intended live pane in the agent/tool host's environment before retrying. do not substitute an arbitrary active pane. the [skill's recovery instructions](skills/progress-bar-3000/SKILL.md#stale-tmux-environment) include read-only diagnostic commands.
 
-the bootstrap validates settings before splitting and rolls back its own resources on startup failure. each worker can have a different height. the renderer acknowledges the final batch before exiting and removing its socket. it closes automatically on successful completion unless you pass `--auto-close=false`. use `close --socket-path "$sock"` for manual dismissal. user completion hooks are independent of pane cleanup. the [agent skill](skills/progress-bar-3000/SKILL.md) describes how to track and verify ownership.
+the bootstrap validates settings before splitting and rolls back its own resources on startup failure. each worker can have a different height. the renderer acknowledges the final batch before exiting and removing its socket. it sets `remain-on-exit` off on the owned pane and closes automatically on successful completion unless you pass `--auto-close=false`. use `close --socket-path "$sock"` for manual dismissal. user completion hooks are independent of pane cleanup. the [agent skill](skills/progress-bar-3000/SKILL.md) describes how to track and verify ownership.
 
 ## claude code plugin
 

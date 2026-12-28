@@ -81,7 +81,7 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 
 ## reusable workers and diagnostics
 
-the following commands require the worker controls in this source checkout. when using an older release, use its matching skill and binary. `tmux-start --config FILE` accepts the same JSON as the direct renderer. start with [the example](../../testdata/workers.json), editing the counts, dates and names to match the real job. file-level `defaults` apply to current and future workers. use `phase_mode: "manual"` when the number of items differs from the phase count. `step` follows whole values by default.
+the following commands require v0.11.0 or newer for the renderer and sender. when using an older release, use its matching skill and binary. `tmux-start --config FILE` accepts the same JSON as the direct renderer. start with [the example](../../testdata/workers.json), editing the counts, dates and names to match the real job. file-level `defaults` apply to current and future workers. use `phase_mode: "manual"` when the number of items differs from the phase count. `step` follows whole values by default.
 
 ```sh
 progress-bar-3000 check --config workers.json

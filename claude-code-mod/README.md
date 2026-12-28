@@ -6,7 +6,7 @@ skill: the model calls one tool instead of composing shell commands, and the
 mod looks after the pane from start to finish. other agents, such as Codex,
 keep using [the skill](../skills/progress-bar-3000/SKILL.md).
 
-the bar animates in its own pane, keeping Claude Code's prompt responsive.
+this mod requires the v0.11.0 or newer renderer for `status` and `close`. the bundled binary in the release archive is ready to use.
 
 ## how it works
 
