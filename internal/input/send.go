@@ -11,31 +11,44 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"progress-bar-3000/internal/config"
 )
 
 const SendProtocol = "progress-bar-3000/send-v1"
+const StatusProtocol = "progress-bar-3000/status-v1"
 const MaxRequestBytes = 1024 * 1024
 const MaxBatchEvents = 256
+const maxRequestIDBytes = 128
+const maxStatusBytes = 16 * 1024 * 1024
 
 type sendRequest struct {
-	Protocol string   `json:"protocol"`
-	Events   []string `json:"events"`
+	Protocol  string   `json:"protocol"`
+	Events    []string `json:"events,omitempty"`
+	RequestID *string  `json:"request_id,omitempty"`
+	Bar       string   `json:"bar,omitempty"`
 }
 
 type acknowledgement struct {
-	Protocol string `json:"protocol"`
-	OK       bool   `json:"ok"`
-	Count    int    `json:"count"`
-	Error    string `json:"error,omitempty"`
+	Protocol string          `json:"protocol"`
+	OK       bool            `json:"ok"`
+	Count    int             `json:"count"`
+	Error    string          `json:"error,omitempty"`
+	Status   json.RawMessage `json:"status,omitempty"`
 }
 
-// Request groups event lines with an optional application acknowledgement.
-// Reply must be called after applying the complete batch, before completion hooks.
+// Request is either a batch or a read-only status query. Reply after applying
+// the complete batch, before completion hooks. For status, call ReplyStatus
+// with the JSON snapshot instead. The caller waits for the reply before returning.
 type Request struct {
 	Lines []string
 	Reply func(error) error
+
+	Status      bool
+	StatusBar   string
+	ReplyStatus func([]byte, error) error
 }
 
 type RequestSource interface {
@@ -56,18 +69,63 @@ func ValidateSocketPath(path string) error {
 // Send succeeds only after the renderer acknowledges applying every event.
 // A missing acknowledgement is ambiguous: never automatically retry increments.
 func Send(ctx context.Context, path string, lines []string) error {
+	_, err := exchange(ctx, path, sendRequest{Protocol: SendProtocol, Events: lines})
+	return err
+}
+
+// SendWithID allows a retry of the same event lines while the renderer
+// still remembers this id. IDs are shared across bars on the same socket.
+func SendWithID(ctx context.Context, path string, lines []string, id string) error {
+	_, err := exchange(ctx, path, sendRequest{Protocol: SendProtocol, Events: lines, RequestID: &id})
+	return err
+}
+
+// Status reads a JSON snapshot of one bar, or all bars when bar is empty.
+func Status(ctx context.Context, path, bar string) ([]byte, error) {
+	return exchange(ctx, path, sendRequest{Protocol: StatusProtocol, Bar: bar})
+}
+
+func (r sendRequest) validate() error {
+	switch r.Protocol {
+	case StatusProtocol:
+		if r.Events != nil || r.RequestID != nil {
+			return fmt.Errorf("status does not accept events or a request id")
+		}
+		if r.Bar != "" {
+			return config.ValidateBarName(r.Bar)
+		}
+		return nil
+	case SendProtocol:
+		if r.Bar != "" {
+			return fmt.Errorf("send expects bar selectors on event lines")
+		}
+		if r.RequestID != nil {
+			id := *r.RequestID
+			if id == "" || len(id) > maxRequestIDBytes || !utf8.ValidString(id) || strings.IndexFunc(id, func(r rune) bool {
+				return unicode.IsSpace(r) || unicode.IsControl(r)
+			}) >= 0 {
+				return fmt.Errorf("request id must be 1 to %d bytes without whitespace or control characters", maxRequestIDBytes)
+			}
+		}
+		return validateBatch(r.Events)
+	default:
+		return fmt.Errorf("unsupported send protocol %q", r.Protocol)
+	}
+}
+
+func exchange(ctx context.Context, path string, request sendRequest) ([]byte, error) {
 	if err := ValidateSocketPath(path); err != nil {
-		return err
+		return nil, err
 	}
-	if err := validateBatch(lines); err != nil {
-		return err
+	if err := request.validate(); err != nil {
+		return nil, err
 	}
-	data, err := json.Marshal(sendRequest{Protocol: SendProtocol, Events: lines})
+	data, err := json.Marshal(request)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(data)+1 > MaxRequestBytes {
-		return fmt.Errorf("event batch exceeds the %d-byte limit", MaxRequestBytes)
+		return nil, fmt.Errorf("socket request exceeds the %d-byte limit", MaxRequestBytes)
 	}
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
@@ -76,37 +134,54 @@ func Send(ctx context.Context, path string, lines []string) error {
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 	if err != nil {
-		return fmt.Errorf("connect to renderer: %w", err)
+		return nil, fmt.Errorf("connect to renderer: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
-		return err
+		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	if _, err := conn.Write(append(data, '\n')); err != nil {
-		return fmt.Errorf("send events (delivery may be incomplete): %w", err)
+		return nil, fmt.Errorf("send request (delivery may be incomplete): %w", err)
 	}
-	reader := bufio.NewReader(io.LimitReader(conn, 64*1024))
+	limit := int64(64 * 1024)
+	if request.Protocol == StatusProtocol {
+		limit = maxStatusBytes
+	}
+	reader := bufio.NewReader(io.LimitReader(conn, limit))
 	line, err := reader.ReadBytes('\n')
 	if err != nil {
-		return fmt.Errorf("renderer did not acknowledge; events may already have applied, do not blindly retry: %w", err)
+		if request.Protocol == StatusProtocol {
+			return nil, fmt.Errorf("read renderer status: %w", err)
+		}
+		return nil, fmt.Errorf("renderer did not acknowledge; events may already have applied, do not blindly retry: %w", err)
 	}
 	var ack acknowledgement
 	if err := decodeStrict(line, &ack); err != nil {
-		return fmt.Errorf("invalid renderer acknowledgement: %w", err)
+		return nil, fmt.Errorf("invalid renderer acknowledgement: %w", err)
 	}
-	if ack.Protocol != SendProtocol {
-		return fmt.Errorf("invalid renderer acknowledgement protocol %q", ack.Protocol)
+	if ack.Protocol != request.Protocol {
+		return nil, fmt.Errorf("invalid renderer acknowledgement protocol %q", ack.Protocol)
 	}
 	if !ack.OK {
-		return fmt.Errorf("renderer rejected batch: %s", ack.Error)
+		if request.Protocol == StatusProtocol {
+			return nil, fmt.Errorf("renderer rejected status query: %s", ack.Error)
+		}
+		return nil, fmt.Errorf("renderer rejected batch: %s", ack.Error)
 	}
-	if ack.Count != len(lines) || ack.Error != "" {
-		return fmt.Errorf("invalid renderer acknowledgement: expected %d applied events, got %d", len(lines), ack.Count)
+	if ack.Count != len(request.Events) || ack.Error != "" {
+		return nil, fmt.Errorf("invalid renderer acknowledgement: expected %d applied events, got %d", len(request.Events), ack.Count)
 	}
-	return nil
+	if request.Protocol == StatusProtocol {
+		if len(ack.Status) == 0 || ack.Status[0] != '{' {
+			return nil, fmt.Errorf("invalid renderer status")
+		}
+	} else if ack.Status != nil {
+		return nil, fmt.Errorf("unexpected status in renderer acknowledgement")
+	}
+	return ack.Status, nil
 }
 
 func validateBatch(lines []string) error {
@@ -139,23 +214,6 @@ func decodeStrict(data []byte, target any) error {
 	return nil
 }
 
-func decodeSendRequest(line string) ([]string, bool, error) {
-	if !hasProtocolField(line) {
-		return nil, false, nil
-	}
-	var request sendRequest
-	if err := decodeStrict([]byte(line), &request); err != nil {
-		return nil, true, err
-	}
-	if request.Protocol != SendProtocol {
-		return nil, true, fmt.Errorf("unsupported send protocol %q", request.Protocol)
-	}
-	if err := validateBatch(request.Events); err != nil {
-		return nil, true, err
-	}
-	return request.Events, true, nil
-}
-
 // inspect keys incrementally so a truncated envelope cannot become a raw event.
 func hasProtocolField(line string) bool {
 	decoder := json.NewDecoder(strings.NewReader(line))
@@ -180,10 +238,15 @@ func hasProtocolField(line string) bool {
 }
 
 func writeAcknowledgement(conn net.Conn, count int, err error) error {
-	ack := acknowledgement{Protocol: SendProtocol, OK: err == nil, Count: count}
+	return writeReply(conn, acknowledgement{Protocol: SendProtocol, Count: count}, err)
+}
+
+func writeReply(conn net.Conn, ack acknowledgement, err error) error {
+	ack.OK = err == nil
 	if err != nil {
 		ack.Error = err.Error()
 		ack.Count = 0
+		ack.Status = nil
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 	return json.NewEncoder(conn).Encode(ack)

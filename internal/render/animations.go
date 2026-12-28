@@ -17,7 +17,8 @@ func ambientColor(opts Options, index int, base RGB) RGB {
 		a := 0.5 + 0.5*math.Sin(2*math.Pi*(2.3*x-0.19*t))
 		b := 0.5 + 0.5*math.Sin(2*math.Pi*(2.7*x+0.16*t))
 		waves := Scale(base, 0.76+0.24*(a+b)/2)
-		return BlendTowardWhite(waves, 0.55*math.Pow(a*b, 3))
+		intensity := a * b
+		return BlendTowardWhite(waves, 0.55*(intensity*intensity*intensity))
 	}
 	return base
 }

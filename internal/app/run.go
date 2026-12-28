@@ -22,18 +22,30 @@ import (
 var now = time.Now
 
 func Run(cfg config.Config, in io.Reader, out, stderr io.Writer) (runErr error) {
-	if !term.IsTerminal(int(os.Stdout.Fd())) {
-		return fmt.Errorf("stdout must be a TTY for progress rendering")
+	name := "stdout"
+	if cfg.ToStderr {
+		out = stderr
+		name = "stderr"
+	}
+	if cfg.Output != "" && cfg.Output != "tty" {
+		if file, ok := in.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
+			in = strings.NewReader("")
+		}
+		return Report(cfg, in, out, stderr)
+	}
+	file, ok := out.(interface{ Fd() uintptr })
+	if !ok || !term.IsTerminal(int(file.Fd())) {
+		return fmt.Errorf("%s must be a TTY for progress rendering", name)
 	}
 
-	initial, err := bootstrapState(cfg)
+	model, err := Prepare(cfg)
 	if err != nil {
 		return err
 	}
 
 	cfg.ColorMode = config.ColorMode(render.DetectProfile(string(cfg.ColorMode), autoProfile()))
 
-	model := NewModel(cfg, initial)
+	model.cfg.ColorMode = cfg.ColorMode
 	if stderr != nil {
 		model.hooks.output = stderr
 	}
@@ -62,10 +74,12 @@ func Run(cfg config.Config, in io.Reader, out, stderr io.Writer) (runErr error) 
 	go func() {
 		var err error
 		if requests, ok := source.(input.RequestSource); ok {
-			err = requests.RunRequests(ctx, func(request input.Request) error { return applyRequest(ctx, cfg.InputMode, request, program.Send) })
+			err = requests.RunRequests(ctx, func(request input.Request) error {
+				return applyRequest(ctx, cfg, request, program.Send)
+			})
 		} else {
 			err = source.Run(ctx, func(line string) error {
-				return applyRequest(ctx, cfg.InputMode, input.Request{Lines: []string{line}}, program.Send)
+				return applyRequest(ctx, cfg, input.Request{Lines: []string{line}}, program.Send)
 			})
 		}
 		if err != nil && !errors.Is(err, context.Canceled) {
@@ -144,8 +158,8 @@ func finalizeRenderedBlock(out io.Writer, finalView string, clear bool) {
 func bootstrapState(cfg config.Config) (progress.State, error) {
 	state := progress.State{
 		Total:        cfg.Total,
-		Value:        float64(cfg.Current),
-		DisplayValue: float64(cfg.Current),
+		Value:        cfg.Current,
+		DisplayValue: cfg.Current,
 		StartedAt:    now(),
 	}
 
@@ -155,11 +169,8 @@ func bootstrapState(cfg config.Config) (progress.State, error) {
 			return progress.State{}, err
 		}
 		state.Apply(input.Event{Kind: input.KindReset, Phases: plan.Names, PhaseSubphases: plan.Subphases}, state.StartedAt)
-		state.Value = float64(cfg.Current)
+		state.Value = cfg.Current
 		state.DisplayValue = state.Value
-		if state.Total == 0 {
-			state.Total = len(plan.Names)
-		}
 	}
 
 	if cfg.Phase != "" {

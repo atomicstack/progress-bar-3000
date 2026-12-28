@@ -1,7 +1,9 @@
 package input
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -9,6 +11,19 @@ import (
 )
 
 func ParseLine(mode config.InputMode, line string) (Event, error) {
+	return parseLine(mode, line, false)
+}
+
+// ParseLineStrict rejects misplaced fields and unknown template tokens even
+// inside a targeted event. Legacy streams can opt into this independently.
+func ParseLineStrict(mode config.InputMode, line string) (Event, error) {
+	return parseLine(mode, line, true)
+}
+
+func parseLine(mode config.InputMode, line string, strict bool) (Event, error) {
+	if mode == config.InputModeLiteral {
+		return Event{Kind: KindTick, Amount: 1, Label: line, HasLabel: true}, nil
+	}
 	trimmed := strings.TrimSpace(line)
 	command, rest, _ := strings.Cut(trimmed, " ")
 	if command == "@bar" || command == "@bar-index" {
@@ -19,11 +34,11 @@ func ParseLine(mode config.InputMode, line string) (Event, error) {
 		if err := config.ValidateBarName(name); err != nil {
 			return Event{}, err
 		}
-		event, err := parseEvent(mode, strings.TrimSpace(body))
+		event, err := parseEvent(mode, strings.TrimSpace(body), strict)
 		if err != nil {
 			return Event{}, err
 		}
-		if event.Bar != "" || event.BarIndex != nil || event.Kind == KindOnComplete || event.Kind == KindSortBars {
+		if event.Bar != "" || event.BarIndex != nil || event.Kind.global() {
 			return Event{}, fmt.Errorf("@bar requires an untargeted progress event")
 		}
 		if command == "@bar-index" {
@@ -37,24 +52,24 @@ func ParseLine(mode config.InputMode, line string) (Event, error) {
 		}
 		return event, nil
 	}
-	return parseEvent(mode, trimmed)
+	return parseEvent(mode, trimmed, strict)
 }
 
-func parseEvent(mode config.InputMode, trimmed string) (Event, error) {
+func parseEvent(mode config.InputMode, trimmed string, strict bool) (Event, error) {
 	if trimmed == "" {
 		return Event{}, nil
 	}
 
 	if strings.HasPrefix(trimmed, "{") {
-		return parseJSONEvent(trimmed)
+		return parseJSONEvent(trimmed, strict)
 	}
 
 	if strings.HasPrefix(trimmed, "@") {
-		return parseControlLine(trimmed)
+		return parseControlLine(trimmed, strict)
 	}
 
 	if mode == config.InputModeValue {
-		value, err := strconv.ParseFloat(trimmed, 64)
+		value, err := parseNumber(trimmed)
 		if err != nil {
 			return Event{}, fmt.Errorf("parse value line: %w", err)
 		}
@@ -64,7 +79,7 @@ func parseEvent(mode config.InputMode, trimmed string) (Event, error) {
 	return Event{Kind: KindTick, Amount: 1, Label: trimmed}, nil
 }
 
-func parseControlLine(line string) (Event, error) {
+func parseControlLine(line string, strict bool) (Event, error) {
 	fields := strings.Fields(line)
 	if len(fields) == 0 {
 		return Event{}, nil
@@ -75,14 +90,20 @@ func parseControlLine(line string) (Event, error) {
 
 	switch command {
 	case "format":
-		return formatEvent(KindFormat, []string{rest})
+		return formatEvent(KindFormat, []string{rest}, strict)
 	case "detail-format":
-		return formatEvent(KindDetailFormat, []string{rest})
+		return formatEvent(KindDetailFormat, []string{rest}, strict)
 	case "reset-format":
+		return resetFormatEvent(rest)
+	case "appearance":
+		return appearanceEvent(json.RawMessage(rest))
+	case "complete-on":
+		return completeOnEvent(rest)
+	case "pause", "resume", "finish", "fail", "cancel", "close":
 		if rest != "" {
-			return Event{}, fmt.Errorf("@reset-format takes no arguments")
+			return Event{}, fmt.Errorf("@%s takes no arguments", command)
 		}
-		return Event{Kind: KindResetFormat}, nil
+		return Event{Kind: Kind(command)}, nil
 	case "sort-bars":
 		return sortBarsEvent(config.BarSort(rest))
 	case "move-bar":
@@ -112,19 +133,19 @@ func parseControlLine(line string) (Event, error) {
 		if rest == "" {
 			return Event{Kind: KindTick, Amount: 1}, nil
 		}
-		amount, err := strconv.ParseFloat(strings.TrimSpace(rest), 64)
+		amount, err := parseNumber(rest)
 		if err != nil {
 			return Event{}, fmt.Errorf("parse @tick amount: %w", err)
 		}
 		return Event{Kind: KindTick, Amount: amount}, nil
 	case "inc":
-		amount, err := strconv.ParseFloat(strings.TrimSpace(rest), 64)
+		amount, err := parseNumber(rest)
 		if err != nil {
 			return Event{}, fmt.Errorf("parse @inc amount: %w", err)
 		}
 		return Event{Kind: KindIncrement, Amount: amount}, nil
 	case "value":
-		value, err := strconv.ParseFloat(strings.TrimSpace(rest), 64)
+		value, err := parseNumber(rest)
 		if err != nil {
 			return Event{}, fmt.Errorf("parse @value amount: %w", err)
 		}
@@ -134,6 +155,9 @@ func parseControlLine(line string) (Event, error) {
 		if err != nil {
 			return Event{}, fmt.Errorf("parse @set-total amount: %w", err)
 		}
+		if total < 0 {
+			return Event{}, fmt.Errorf("total cannot be negative")
+		}
 		return Event{Kind: KindSetTotal, Total: total}, nil
 	case "phase":
 		index, err := strconv.Atoi(strings.TrimSpace(rest))
@@ -142,7 +166,10 @@ func parseControlLine(line string) (Event, error) {
 		}
 		return Event{Kind: KindPhase, PhaseIndex: index}, nil
 	case "phase-name":
-		return Event{Kind: KindPhase, PhaseName: strings.TrimSpace(rest)}, nil
+		if rest == "" {
+			return Event{}, fmt.Errorf("parse @phase-name: name is required")
+		}
+		return Event{Kind: KindPhase, PhaseName: rest}, nil
 	case "set-subphases":
 		names := []string{}
 		if rest != "" {
@@ -179,6 +206,13 @@ func parseControlLine(line string) (Event, error) {
 		if strings.TrimSpace(rest) == "" {
 			return Event{Kind: KindReset, Phases: nil}, nil
 		}
+		if strict {
+			phases, err := config.ParsePhaseNames(rest)
+			if err != nil {
+				return Event{}, err
+			}
+			return Event{Kind: KindReset, Phases: phases}, nil
+		}
 		parts := strings.Split(rest, ",")
 		phases := make([]string, 0, len(parts))
 		for _, part := range parts {
@@ -189,168 +223,12 @@ func parseControlLine(line string) (Event, error) {
 		}
 		return Event{Kind: KindReset, Phases: phases}, nil
 	case "reset":
+		if strict && rest != "" {
+			return Event{}, fmt.Errorf("@reset takes no arguments")
+		}
 		return Event{Kind: KindReset}, nil
 	default:
 		return Event{}, fmt.Errorf("unknown control command %q", command)
-	}
-}
-
-type jsonEvent struct {
-	Template  *string           `json:"template"`
-	Templates []string          `json:"templates"`
-	By        *config.BarSort   `json:"by"`
-	Bar       *string           `json:"bar"`
-	BarIndex  *int              `json:"bar_index"`
-	Command   string            `json:"command"`
-	Type      string            `json:"type"`
-	Amount    float64           `json:"amount"`
-	Value     float64           `json:"value"`
-	Total     int               `json:"total"`
-	Index     *int              `json:"index"`
-	Name      string            `json:"name"`
-	Label     string            `json:"label"`
-	Meta      map[string]string `json:"meta"`
-	Phases    *PhasePlan        `json:"phases"`
-	Phase     string            `json:"phase"`
-	Subphase  string            `json:"subphase"`
-	Subphases []string          `json:"subphases"`
-}
-
-func parseJSONEvent(line string) (Event, error) {
-	var payload jsonEvent
-	if err := decodeStrict([]byte(line), &payload); err != nil {
-		return Event{}, fmt.Errorf("parse json event: %w", err)
-	}
-	event, err := payload.event()
-	if err != nil {
-		return Event{}, err
-	}
-	if payload.BarIndex != nil {
-		if *payload.BarIndex < 0 || payload.Bar != nil || event.Kind == KindOnComplete || event.Kind == KindAddBar || event.Kind == KindRemoveBar {
-			return Event{}, fmt.Errorf("bar_index requires a nonnegative index and an untargeted progress event")
-		}
-		event.BarIndex = payload.BarIndex
-	} else if payload.Bar != nil {
-		if err := config.ValidateBarName(*payload.Bar); err != nil {
-			return Event{}, err
-		}
-		if event.Kind == KindOnComplete {
-			return Event{}, fmt.Errorf("on_complete applies to all bars")
-		}
-		event.Bar = *payload.Bar
-	} else if event.Kind == KindAddBar || event.Kind == KindRemoveBar {
-		return Event{}, fmt.Errorf("%s requires a bar name", event.Kind)
-	}
-	return event, nil
-}
-
-func (payload jsonEvent) event() (Event, error) {
-	if payload.Template != nil && payload.Type != string(KindFormat) && payload.Type != string(KindDetailFormat) {
-		return Event{}, fmt.Errorf("only format and detail_format accept template")
-	}
-	if payload.Templates != nil && payload.Type != string(KindDetailFormat) {
-		return Event{}, fmt.Errorf("only detail_format accepts templates")
-	}
-	if payload.By != nil && payload.Type != string(KindSortBars) {
-		return Event{}, fmt.Errorf("only sort_bars accepts by")
-	}
-	if payload.Phase != "" {
-		switch payload.Type {
-		case string(KindValue), string(KindTick), string(KindSubphase), string(KindSetSubphases):
-		default:
-			return Event{}, fmt.Errorf("json %s event does not accept phase; phase events use name or index", payload.Type)
-		}
-	}
-	if payload.Subphase != "" {
-		switch payload.Type {
-		case string(KindValue), string(KindTick), string(KindPhase):
-		default:
-			return Event{}, fmt.Errorf("json %s event does not accept subphase; use a value, tick, or phase event", payload.Type)
-		}
-	}
-	if payload.Subphases != nil && payload.Type != string(KindSetSubphases) {
-		return Event{}, fmt.Errorf("json %s event does not accept subphases; use set_subphases or a structured reset plan", payload.Type)
-	}
-
-	switch payload.Type {
-	case string(KindFormat), string(KindDetailFormat), string(KindResetFormat):
-		if payload.Index != nil {
-			return Event{}, fmt.Errorf("%s uses bar or bar_index, not index", payload.Type)
-		}
-		if payload.Type == string(KindResetFormat) {
-			return Event{Kind: KindResetFormat}, nil
-		}
-		if (payload.Template == nil) == (payload.Templates == nil) {
-			return Event{}, fmt.Errorf("%s requires a template or a detail row list", payload.Type)
-		}
-		rows := payload.Templates
-		if payload.Template != nil {
-			rows = []string{*payload.Template}
-		}
-		return formatEvent(Kind(payload.Type), rows)
-	case string(KindSortBars):
-		if payload.By == nil || payload.Bar != nil || payload.BarIndex != nil {
-			return Event{}, fmt.Errorf("sort_bars requires by and applies to all bars")
-		}
-		return sortBarsEvent(*payload.By)
-	case string(KindPinTop), string(KindPinBottom), string(KindUnpin):
-		if payload.Bar == nil || payload.BarIndex != nil || payload.Index != nil {
-			return Event{}, fmt.Errorf("%s requires a bar name and no index", payload.Type)
-		}
-		return Event{Kind: Kind(payload.Type)}, nil
-	case string(KindMoveBar):
-		if payload.Bar == nil || payload.BarIndex != nil || payload.Index == nil || *payload.Index < 0 {
-			return Event{}, fmt.Errorf("move_bar requires bar and a nonnegative destination index")
-		}
-		return Event{Kind: KindMoveBar, MoveTo: *payload.Index}, nil
-	case string(KindSetSubphases):
-		if payload.Subphases == nil {
-			return Event{}, fmt.Errorf("json set_subphases event requires a subphases array (use [] to clear)")
-		}
-		if err := validateSubphases(payload.Subphases); err != nil {
-			return Event{}, err
-		}
-		return Event{Kind: KindSetSubphases, ParentPhase: payload.Phase, Subphases: payload.Subphases}, nil
-	case string(KindSubphase):
-		if payload.Name == "" && payload.Index == nil {
-			return Event{}, fmt.Errorf("json subphase event requires name or index")
-		}
-		return Event{Kind: KindSubphase, ParentPhase: payload.Phase, SubphaseName: payload.Name, SubphaseIndex: indexOrZero(payload.Index)}, nil
-	case string(KindOnComplete):
-		return Event{Kind: KindOnComplete, Command: payload.Command}, nil
-	case string(KindTick):
-		amount := payload.Amount
-		if amount == 0 {
-			amount = 1
-		}
-		return Event{Kind: KindTick, Amount: amount, Label: payload.Label, ParentPhase: payload.Phase, SubphaseName: payload.Subphase}, nil
-	case string(KindValue):
-		return Event{Kind: KindValue, Value: payload.Value, ParentPhase: payload.Phase, SubphaseName: payload.Subphase}, nil
-	case "set_total":
-		return Event{Kind: KindSetTotal, Total: payload.Total}, nil
-	case string(KindPhase):
-		if payload.Phases != nil && len(payload.Phases.Names) > 0 {
-			return Event{}, fmt.Errorf(`json phase event does not accept "phases"; use a reset event`)
-		}
-		return Event{Kind: KindPhase, PhaseIndex: indexOrZero(payload.Index), PhaseName: payload.Name, SubphaseName: payload.Subphase}, nil
-	case string(KindLabel):
-		return Event{Kind: KindLabel, Label: payload.Label}, nil
-	case string(KindMeta):
-		return Event{Kind: KindMeta, Meta: payload.Meta}, nil
-	case string(KindRemoveBar):
-		return Event{Kind: KindRemoveBar}, nil
-	case string(KindReset), string(KindAddBar):
-		if payload.Type == string(KindAddBar) && payload.Total < 0 {
-			return Event{}, fmt.Errorf("bar total cannot be negative")
-		}
-		evt := Event{Kind: Kind(payload.Type), Total: payload.Total}
-		if payload.Phases != nil {
-			evt.Phases = payload.Phases.Names
-			evt.PhaseSubphases = payload.Phases.Subphases
-		}
-		return evt, nil
-	default:
-		return Event{}, fmt.Errorf("unknown json event type %q", payload.Type)
 	}
 }
 
@@ -361,9 +239,42 @@ func sortBarsEvent(by config.BarSort) (Event, error) {
 	return Event{Kind: KindSortBars, SortBy: by}, nil
 }
 
-func indexOrZero(index *int) int {
-	if index == nil {
-		return 0
+func parseNumber(text string) (float64, error) {
+	n, err := strconv.ParseFloat(text, 64)
+	if math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0, fmt.Errorf("expected a finite number")
 	}
-	return *index
+	return n, err
+}
+
+func (k Kind) global() bool {
+	switch k {
+	case KindOnComplete, KindCompleteOn, KindClose, KindSortBars:
+		return true
+	}
+	return false
+}
+
+func completeOnEvent(name string) (Event, error) {
+	if name != "" {
+		if err := config.ValidateBarName(name); err != nil {
+			return Event{}, err
+		}
+	}
+	return Event{Kind: KindCompleteOn, Name: name}, nil
+}
+
+func appearanceEvent(raw json.RawMessage) (Event, error) {
+	if len(raw) == 0 || raw[0] != '{' || !json.Valid(raw) {
+		return Event{}, fmt.Errorf("appearance requires a JSON object")
+	}
+	return Event{Kind: KindAppearance, Appearance: raw}, nil
+}
+
+func resetFormatEvent(part string) (Event, error) {
+	switch part {
+	case "", "first", "details":
+		return Event{Kind: KindResetFormat, ResetPart: part}, nil
+	}
+	return Event{}, fmt.Errorf("reset-format accepts first, details or no argument")
 }

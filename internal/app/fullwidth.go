@@ -10,11 +10,14 @@ import (
 
 func renderTemplate(t fmtx.Template, r resolver) string {
 	if !r.cfg.WidthFull {
-		return t.Render(r)
+		return t.RenderText(r, r.cfg.ASCII)
 	}
 	columns := r.termWidth
 	if columns <= 0 {
 		columns = defaultTerminalWidth
+	}
+	if !strings.Contains(t.String(), "\n") {
+		return renderFullWidthLine(t, r, columns)
 	}
 	lines := t.Lines()
 	rows := make([]string, len(lines))
@@ -28,10 +31,13 @@ func renderFullWidthLine(t fmtx.Template, r resolver, columns int) string {
 	// Measure the surrounding text and explicit-width bars first, then share
 	// the remaining columns equally between bars without a width prefix.
 	measure := &fullWidthResolver{resolver: r, measure: true}
-	text := t.Render(measure)
+	text := t.RenderText(measure, r.cfg.ASCII)
+	if measure.bars == 0 {
+		return ansi.Truncate(text, columns, "")
+	}
 	remaining := max(0, columns-ansi.StringWidth(text))
 	fit := &fullWidthResolver{resolver: r, remaining: remaining, bars: measure.bars}
-	return ansi.Truncate(t.Render(fit), columns, "")
+	return ansi.Truncate(t.RenderText(fit, r.cfg.ASCII), columns, "")
 }
 
 type fullWidthResolver struct {

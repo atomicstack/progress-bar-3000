@@ -345,3 +345,110 @@ func TestStateUnchangedPhaseKeepsChangeTime(t *testing.T) {
 		t.Fatalf("PreviousPhaseIndex = %d, want 0", state.PreviousPhaseIndex)
 	}
 }
+
+func TestMissingPhaseNamePreservesSelection(t *testing.T) {
+	t.Parallel()
+	s := State{Phases: []string{"load", "play", "save"}}
+	s.Apply(input.Event{Kind: input.KindPhase, PhaseName: "play"}, time.Unix(1, 0))
+	s.Apply(input.Event{Kind: input.KindPhase, PhaseName: "missing"}, time.Unix(2, 0))
+	if got := s.CurrentPhase(); got != "play" {
+		t.Fatalf("phase after unknown name = %q, want play", got)
+	}
+	if !s.PhaseChangedAt.Equal(time.Unix(1, 0)) {
+		t.Error("missing phase restarted the transition")
+	}
+}
+
+func applyLine(t *testing.T, s *State, at int64, line string) {
+	t.Helper()
+	event, err := input.ParseLine("auto", line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Apply(event, time.Unix(at, 0))
+}
+
+func TestManualPhaseAndAtomicUpdate(t *testing.T) {
+	t.Parallel()
+	s := State{}
+	applyLine(t, &s, 1, `{"type":"update","phase_mode":"manual","total":85,"value":10.25,"phase":"play","subphase":"move","phases":["load",{"name":"play","subphases":["open","move"]},"save"]}`)
+	applyLine(t, &s, 2, "@tick")
+	applyLine(t, &s, 3, "@inc 0.5")
+	applyLine(t, &s, 4, "@value 20")
+	if s.PhaseLabel() != "play [move]" || s.Value != 20 || s.EffectiveTotal() != 85 || !s.PhaseChangedAt.Equal(time.Unix(1, 0)) {
+		t.Fatalf("manual phase changed on progress: %+v", s)
+	}
+	applyLine(t, &s, 5, `{"type":"update","phase_mode":"step","value":2,"phase":"load"}`)
+	if s.CurrentPhase() != "load" || s.PreviousPhaseIndex != 1 {
+		t.Fatalf("explicit phase did not win: %+v", s)
+	}
+	applyLine(t, &s, 6, "@tick")
+	if s.CurrentPhase() != "save" {
+		t.Fatal("switching to step mode did not restore automatic selection")
+	}
+}
+
+func TestPlanEditPreservesWork(t *testing.T) {
+	t.Parallel()
+	s := State{StartedAt: time.Unix(1, 0), Total: 92}
+	applyLine(t, &s, 2, `{"type":"reset","phases":["load",{"name":"play","subphases":["open","move"]},"save"]}`)
+	applyLine(t, &s, 3, "@value 7")
+	applyLine(t, &s, 4, `{"type":"value","value":8,"phase":"play","subphase":"move"}`)
+	applyLine(t, &s, 5, "@label test")
+	applyLine(t, &s, 6, "@meta game=56")
+	applyLine(t, &s, 7, `{"type":"update","phases":[{"name":"play","subphases":["open","close","move"]},"save"]}`)
+	if s.Value != 8 || s.DisplayValue != 8 || s.Label != "test" || s.Meta["game"] != "56" || s.Total != 92 || s.RatePerSecond() != 1 || !s.StartedAt.Equal(time.Unix(2, 0)) {
+		t.Fatalf("plan edit affected work: %+v", s)
+	}
+	if s.PhaseIndex != 0 || s.PhaseLabel() != "play [move]" {
+		t.Fatalf("plan edit lost selection: %q", s.PhaseLabel())
+	}
+	applyLine(t, &s, 8, `{"type":"update","total":0,"value":0,"label":"","meta":{"game":null,"keep":""}}`)
+	_, removed := s.Meta["game"]
+	_, kept := s.Meta["keep"]
+	if removed || !kept || s.Label != "" || s.Value != 0 || s.Total != 0 || s.EffectiveTotal() != 2 {
+		t.Fatalf("explicit zero values and metadata removal: %+v", s)
+	}
+	applyLine(t, &s, 9, `{"type":"update","phases":[]}`)
+	if s.CurrentPhase() != "" || s.EffectiveTotal() != 0 {
+		t.Fatalf("plan not cleared: %+v", s)
+	}
+}
+
+func TestMetadataRemoval(t *testing.T) {
+	t.Parallel()
+	s := State{Meta: map[string]string{"x": "1", "y": "2"}}
+	applyLine(t, &s, 1, `{"type":"meta","meta":{"x":null,"z":""}}`)
+	_, present := s.Meta["x"]
+	if present || s.Meta["y"] != "2" || len(s.Meta) != 2 {
+		t.Fatalf("metadata = %#v", s.Meta)
+	}
+}
+
+func TestResetRetainsExplicitTotalAndLegacyTickShortcuts(t *testing.T) {
+	t.Parallel()
+	s := State{Total: 92, Label: "old"}
+	applyLine(t, &s, 1, `{"type":"reset","total":0,"phases":["a","b"]}`)
+	applyLine(t, &s, 2, "@tick 0")
+	applyLine(t, &s, 3, "@inc 0")
+	if s.EffectiveTotal() != 92 || s.Value != 1 || s.Label != "" {
+		t.Fatalf("legacy reset or tick behavior changed: %+v", s)
+	}
+	applyLine(t, &s, 4, `{"type":"tick","amount":0}`)
+	if s.Value != 2 || s.CurrentPhase() != "b" {
+		t.Fatalf("legacy JSON tick shortcut changed: %+v", s)
+	}
+}
+
+func TestBlankLiteralCountsAndClearsLabel(t *testing.T) {
+	t.Parallel()
+	s := State{Label: "old"}
+	event, err := input.ParseLine("literal", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Apply(event, time.Unix(1, 0))
+	if s.Value != 1 || s.Label != "" {
+		t.Fatalf("blank line left value %v and label %q", s.Value, s.Label)
+	}
+}

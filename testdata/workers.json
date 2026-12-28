@@ -1,0 +1,30 @@
+{
+  "pin_top": ["run"],
+  "bar_sort": "newest-first",
+  "complete_on": "run",
+  "format": "%{bar} %p %{percent:2:7}",
+  "detail_format": ["%{phases}"],
+  "defaults": {
+    "unit": "moves",
+    "phase_mode": "manual"
+  },
+  "bars": [
+    {
+      "name": "run",
+      "unit": "games",
+      "value": 56,
+      "total": 92,
+      "detail_format": []
+    },
+    {
+      "name": "worker-a",
+      "label": "2026-12-06",
+      "total": 85,
+      "value": 10,
+      "phases": ["load", {"name": "play", "subphases": ["read", "move"]}, "save"],
+      "phase": "play",
+      "subphase": "move",
+      "format": "%{label} %{bar:run:value}/%{bar:run:total} %{subphase} %{value}/%{total}"
+    }
+  ]
+}

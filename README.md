@@ -13,6 +13,8 @@ show progress for one job or a whole set of workers in a terminal or tmux pane. 
 | [named bars](#named-bars) | give each worker its own value, total, phases, label, metadata, timer, rate and ETA. [add, reset or remove workers](#adding-removing-and-addressing-bars) while running. target updates by name or zero-based display index. |
 | [sorting and pinning](#sorting-and-moving-bars) | sort by declaration order, name, newest first or oldest first. change the order live, move individual bars or [pin bars](#pinning-bars) above or below the sorted workers. |
 | [phases and subphases](#sub-phases) | load text or JSON [phase files](#phase-files) or update plans live. show the active step and its child in a scrolling, highlighted [phase strip](#phase-strip). |
+| [worker controls](#configuring-a-run) | share configuration between the CLI and tmux. update workers, inspect state, retry acknowledged batches and dismiss a pane safely. |
+| [pipelines](#pipelines-and-validation) | validate input, preview layouts and emit plain or JSON reports without a terminal. |
 | [layouts and numbers](#format-templates) | use compact rows or repeat [detail rows](#detail-rows) per bar. [change layouts live](#changing-formats-at-runtime) for all bars or a single worker. show fractional progress, set decimal places and align percentages, values and rates. choose a fixed width or follow terminal resizing. |
 | [appearance](#appearance) | choose from seven fill styles, custom backgrounds, gradients, ASCII and colour modes. combine [six tint animations](#tint-animations), adjust smoothing and frame rate, and optionally clear the display on exit. |
 | [input](#input-protocols) | count lines, read absolute values or mix control commands and JSON. use [`send`](#socket-mode) for acknowledged batches over a private socket. |
@@ -23,7 +25,7 @@ show progress for one job or a whole set of workers in a terminal or tmux pane. 
 
 ## quick start
 
-download a pre-built binary from [GitHub releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). Go and `make` are only needed when building from source. run it in a terminal on macos or linux; stdout must be a tty. a truecolour terminal gives the best results.
+download a pre-built binary from [GitHub releases](https://github.com/atomicstack/progress-bar-3000/releases/latest). Go and `make` are only needed when building from source. interactive display requires a TTY on macOS or Linux. the current source also supports [non-interactive reports](#pipelines-and-validation). a truecolour terminal gives the best results.
 
 | platform | v0.10.0 download |
 |---|---|
@@ -275,27 +277,7 @@ run a command when the actual value reaches or exceeds a positive total:
     --total 2 --on-complete 'printf "all done\n" >&2'
 ```
 
-you can set, replace, or clear the hook at runtime through either input transport:
-
-```text
-@on-complete tmux -S /path/to/verified/tmux.sock kill-pane -t %42
-@on-complete
-```
-
-```json
-{"type":"on_complete","command":"tmux -S /path/to/verified/tmux.sock kill-pane -t %42"}
-```
-
-the socket and pane id above are placeholders, not defaults. prefer `tmux-start`, which registers cleanup against its captured socket and pane automatically. for manual setups, use the pane id returned by your own `tmux -S "$tmux_socket" split-window -P -F '#{pane_id}'`, never a hardcoded example id or the currently active pane. after creating and initializing the renderer, register its cleanup through the socket. the single-quoted hook below expands the renderer's own inherited tmux variables when it runs:
-
-```sh
-# this hook runs in the progress renderer, using its verified tmux context.
-./progress-bar-3000 send --socket-path "$sock" '@on-complete tmux -S "${TMUX%,*,*}" kill-pane -t "$TMUX_PANE"'
-# after all work and verification succeed:
-./progress-bar-3000 send --socket-path "$sock" "@value $total"
-```
-
-the pane closes automatically. the [agent skill](skills/progress-bar-3000/SKILL.md#running-inside-tmux) contains the complete setup. the caller remains responsible for other resources and any socket files left behind by abruptly killing a pane. put any cleanup commands before `tmux -S "$tmux_socket" kill-pane` in a combined hook, since removing the pane can terminate its processes.
+set, replace or clear the user hook over either transport. for example, send `@on-complete printf done` or `{"type":"on_complete","command":"printf done"}`. a bare `@on-complete` clears it. a pane opened by `tmux-start` exits through the renderer's own lifecycle, so replacing this hook leaves automatic closure intact.
 
 - for [named bars](#named-bars), completion covers all active bars or the selected `--complete-on` bar. a hook fires once per run. repeated 100% updates, overshooting, going backwards, and replacing a hook after it fires do not run it again.
 - `@reset`, `@set-phases`, and JSON `reset` preserve the hook. they re-arm it when the target participates in completion. an empty or whitespace-only command disables it.
@@ -378,7 +360,7 @@ the recorder defaults to menlo on macos. on linux, pass `--font /path/to/monospa
 2. the renderer creates one bar per `--bar` declaration, or one implicit
    `main` bar. `--total` and `--current` supply starting values. each named
    bar can have its own plan. a single bar can use `--phase-file` and `--phase`.
-3. a bubble tea program starts on stdout and redraws at `--fps`.
+3. the interactive Bubble Tea display animates at `--fps`, refreshes clocks once per second and stops scheduling frames when idle.
 4. a reader goroutine pulls lines from the input source (stdin or a unix
    socket), parses each into an event, and sends it to the renderer.
 5. progress events update the selected bar. ordering commands move bars
@@ -392,7 +374,7 @@ exit behaviour depends on the source:
 |---|---|
 | stdin pipe | at eof on stdin; the display value snaps to the final value |
 | stdin is an interactive tty | never on its own (no events are read, see [Known quirks](#known-quirks)); press `ctrl-c` |
-| `--socket-path` | never on its own; it keeps accepting new connections until killed |
+| `--socket-path` | accepts connections until `close`, interruption or automatic tmux closure |
 
 ## examples
 
@@ -501,6 +483,94 @@ printf '%s\n' a b c | ./progress-bar-3000 --total 3 --clear-on-exit
 
 see [socket updates and custom rows](#socket-updates-and-custom-rows) for a
 complete example with a private socket directory and the acknowledged sender.
+
+## configuring a run
+
+the commands in this section use the current source checkout. use `make build` first. the [worker example](testdata/workers.json) shows a pinned run with its own total, a reusable worker with a structured phase plan and two different layouts.
+
+```sh
+./progress-bar-3000 check --config testdata/workers.json
+./progress-bar-3000 preview --config testdata/workers.json --columns 56
+```
+
+```text
+run ██████████████████████████▊                   60.87%
+2026-12-06 56/92 move 10/85
+load › [play] [move] › save
+```
+
+the same JSON file works with the renderer and `tmux-start`. supply a `bars` array or use CLI `--bar` declarations. each entry requires a unique `name`. `defaults` supplies initial worker properties, including for bars added later. use `--total` for a shared denominator or specify `total` in individual workers. integer totals must be nonnegative. `0` uses the current number of phases and follows later plan changes. `value` and `--current` accept fractions.
+
+| scope | fields |
+|---|---|
+| shared settings | `format`, `detail_format` (array), `width`, `current`, `total`, `bar_sort`, `pin_top` and `pin_bottom` (arrays), `complete_on`, `max_rows`, `hide_empty`, `stale_after`, `linger`, `strict` and the appearance flags below, using underscores |
+| worker definition, `defaults`, `add_bar` or `update` | `value`, `total`, `unit`, `label`, `meta`, `phases`, `phase`, `subphase`, `phase_mode`, `format`, `detail_format` and `appearance` |
+| worker appearance | `width`, `style`, `bg_style`, `bg_char`, `ascii`, `gradient_start`, `gradient_end`, `tint_animation`, `lerp`, `reduced_motion`, `indeterminate` |
+
+explicit command-line options override matching shared file settings. the renderer applies worker defaults, then each bar’s own fields. omit fields to inherit. use `detail_format: []` to hide the detail templates. `color_mode` and `fps` are shared startup settings. the file cannot register shell hooks, choose a socket or redirect output.
+
+### updating a worker
+
+inside tmux, keep the handles printed by the bootstrap command. these examples use `jq`.
+
+```sh
+handles=$(./progress-bar-3000 tmux-start --config testdata/workers.json --max-rows 8)
+sock=$(printf '%s\n' "$handles" | jq -r .socket)
+./progress-bar-3000 status --socket-path "$sock"
+./progress-bar-3000 send --socket-path "$sock" --json \
+  '{"type":"update","bar":"worker-a","value":11,"total":85,"phase":"play","subphase":"move"}'
+./progress-bar-3000 send --socket-path "$sock" --json \
+  '{"type":"add_bar","bar":"worker-b","total":32,"label":"queue","detail_format":[]}'
+```
+
+`update` changes only supplied fields. it requires an existing target. change `phases` here to edit a plan while retaining progress, metadata, timers and ordering. selected parents and children are matched by name where possible. use `"phase_mode":"manual"` to keep a selected phase across ticks. `step` is the default value-to-phase mapping. remove a metadata key with `"meta":{"host":null}`.
+
+for a new job on the same worker, batch the reset with its first update. resetting preserves the layout. to change the completion owner, send `@complete-on NAME` before removing the old owner. a bare `@complete-on` selects all bars.
+
+```sh
+./progress-bar-3000 send --socket-path "$sock" --bar worker-a \
+  '@reset' '{"type":"update","label":"2026-12-07","total":91,"phase":"play","subphase":"move"}'
+./progress-bar-3000 send --socket-path "$sock" --bar worker-a \
+  '@appearance {"gradient_end":"#09ae83","reduced_motion":true}' \
+  '@format %{bar} %{status} %p %{remaining} left'
+```
+
+`@appearance` replaces shared or targeted overrides. an empty object restores inheritance. `@reset-format first` or `@reset-format details` drops just one template override. a bare `@reset-format` drops both.
+
+### inspecting and retrying updates
+
+`status --socket-path "$sock" --json` returns the renderer PID, sort mode, completion owner and bars in display order. add `--bar NAME` for one worker. each entry includes its actual counters, total source, name, display index, generation, pin, timestamps, status, plan, selections and effective templates. the snapshot includes labels and metadata. keep the socket private.
+
+capture the generation when assigning the job. send it back with updates for that job. a reset or removal and re-creation changes the generation. reordering leaves it unchanged.
+
+```sh
+generation=$(./progress-bar-3000 status --socket-path "$sock" --bar worker-a --json |
+  jq -r '.bars[0].generation')
+event=$(jq -nc --argjson gen "$generation" \
+  '{type:"update",bar:"worker-a",value:12,if_generation:$gen}')
+./progress-bar-3000 send --socket-path "$sock" --request-id game57-move12 "$event"
+```
+
+if an acknowledgement is lost, retry the same event lines and selectors with the same request ID. the renderer remembers the last 1,024 identified batches including application rejections. a different payload under a retained ID is rejected. IDs are limited to 128 bytes without whitespace or control characters. eviction or restart ends that protection. use `status` and reconcile absolute values if unsure. a stale generation rejects the whole batch. assign a fresh request ID for each distinct operation.
+
+### lifecycle and display limits
+
+- `@pause` freezes active time and `@resume` restarts it. `@finish` records success, advancing to the known total if one exists. only report success when the work has finished.
+- `@fail` and `@cancel` leave the job visible. use `@reset` for the next job. automatic closure depends on successful completion of the designated owner or all active bars. `--linger 2s` keeps the final state visible briefly.
+- `./progress-bar-3000 close --socket-path "$sock"` dismisses the renderer without marking work complete. use the socket returned by your own invocation. `@close` is also accepted as the last event in a batch.
+- `--max-rows N` limits pane height. the renderer reserves first rows before detail rows and preserves pins where space permits. a summary counts hidden workers, including failures and stalls. hidden workers retain their indices and continue receiving events. `--hide-empty` omits blank detail rows.
+- `--indeterminate` shows activity until a positive total becomes available. `--reduced-motion` disables tint, phase animation and smoothing. `--stale-after 30s` expires old estimates based on the last progress sample. label changes do not refresh that sample.
+
+### pipelines and validation
+
+```sh
+printf 'a\nb\n' | ./progress-bar-3000 --total 2 --output json | jq '.bars[0].status'
+printf '@tick\n{"message":"log"}\n' | ./progress-bar-3000 --input-mode literal --output plain
+printf '@value 1.5\n' | ./progress-bar-3000 preview --total 3 --columns 48
+printf '@bar worker-a @tick\n' | ./progress-bar-3000 check --config testdata/workers.json
+```
+
+`--output plain` and `--output json` print one final report at EOF, including hidden bars. `--stderr` redirects progress output. `--input-mode literal` counts every stdin line, including blank lines and lines beginning with `@` or `{`. reports and literal input use stdin only. `check` validates options and any piped events in sequence. `preview` renders the settled result. neither runs hooks or opens a socket. use `--strict` during normal rendering to reject irrelevant event fields and unknown template names. event errors in reports and checks identify the input line.
 
 ## named bars
 
@@ -684,13 +754,13 @@ sock=$(printf '%s\n' "$handles" | jq -r .socket)
   acknowledged batch. targets resolve in event order, even after removals.
   tmux resizes the owned pane to fit the final set. if the rows do not fit,
   the batch fails. removing all bars leaves an idle renderer ready for additions.
-- `--total` sets the initial denominator for each declared bar. otherwise each
+- `--total` sets the initial denominator for declared and subsequently added bars. otherwise each
   uses its own phase count. use targeted `@set-total` for different workloads.
   use a targeted JSON `reset` with `phases` to install a structured plan.
   `--phase` and `--phase-file` are for the single-bar invocation.
 - by default the global completion hook fires once all active bars have
-  reached positive totals. `--complete-on NAME` makes just that bar control
-  the hook and tmux auto-close. declare it at startup. it cannot be removed.
+  finished successfully. `--complete-on NAME` makes just that bar control
+  the hook and tmux auto-close. reassign it with `@complete-on` before removing it.
   only resetting the designated bar re-arms its hook. named batches check
   completion after the final event and acknowledge before starting the hook.
 
@@ -710,7 +780,8 @@ choose `bash`, `fish`, `powershell` or `zsh`. run
 | flag | default | description |
 |---|---|---|
 | `--total N` | `0` | denominator. if `0` and a phase plan exists, both the bar and percent fall back to the phase count (see [Progress semantics](#progress-semantics)). |
-| `--current N` | `0` | starting value. |
+| `--current N` | `0` | starting value, including fractions. |
+| `--config FILE` | none | [shared and per-bar settings](#configuring-a-run) in JSON. |
 | `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) in declaration order. |
 | `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name`, `newest-first` or `oldest-first`. |
 | `--pin-top NAME`, `--pin-bottom NAME` | none | [pin bars](#pinning-bars) above or below the sorted rows (repeatable). |
@@ -722,7 +793,10 @@ choose `bash`, `fish`, `powershell` or `zsh`. run
 
 | flag | default | description |
 |---|---|---|
-| `--input-mode MODE` | `auto` | one of `auto`, `lines`, `value`, `json`, `control`. only `value` changes how a line is parsed; the other four all rely on prefix auto-detection. see [Input protocols](#input-protocols). |
+| `--input-mode MODE` | `auto` | `auto`, `lines`, `value`, `json`, `control` or `literal`. `literal` counts every stdin line. `value` parses plain numbers. see [Input protocols](#input-protocols). |
+| `--strict` | `false` | check field names, allowed event fields and templates. |
+| `--output MODE` | `tty` | terminal display or final `plain` or `json` report. |
+| `--stderr` | `false` | direct output to stderr. |
 | `--socket-path /ABS/PATH.sock` | | listen on a unix domain socket instead of reading stdin. must be absolute and must not already exist. |
 | `--on-complete COMMAND` | empty | run a shell command once at actual 100%; see [completion hooks](#completion-hooks). |
 | `--on-start COMMAND` | empty | run a shell command once when the renderer starts; see [startup hook](#startup-hook). |
@@ -759,15 +833,13 @@ choose `bash`, `fish`, `powershell` or `zsh`. run
 
 ## input protocols
 
-input is line-oriented. blank lines are ignored. a parse error in stdin
-or a raw socket stream stops the renderer with a nonzero exit. an invalid
+input is line-oriented. blank lines are ignored outside literal mode. malformed stdin stops the renderer. raw socket errors stay with that producer. an invalid
 [`send` batch](#socket-mode) is rejected as a unit. the renderer keeps
 listening and the sender reports the error.
 
 ### auto-detection
 
-regardless of `--input-mode`, each trimmed line is dispatched by its first
-character:
+outside `--input-mode literal`, the first character of each trimmed line chooses the protocol.
 
 | first character | treated as |
 |---|---|
@@ -825,7 +897,12 @@ rest of the line is the argument. amounts may be fractional.
 | `@on-complete <command>` | shell command, optional | replace the completion hook; no command clears it. |
 | `@format TEMPLATE` | nonempty template | [replace the first row](#changing-formats-at-runtime) globally or on the selected bar. |
 | `@detail-format [TEMPLATE]` | optional template | replace the detail templates with one row, or clear them when omitted. |
-| `@reset-format` | none | restore shared defaults or remove the selected bar's overrides. |
+| `@reset-format [PART]` | `first`, `details` or both when omitted | restore shared defaults or remove targeted overrides. |
+| `@appearance JSON` | object | replace [appearance overrides](#configuring-a-run). |
+| `@pause`, `@resume` | none | pause or resume the active clock. |
+| `@finish`, `@fail`, `@cancel` | none | record the worker’s outcome. |
+| `@complete-on [NAME]` | optional owner | select a completion owner or restore all-bars completion. |
+| `@close` | last event | exit the renderer. |
 | `@add-bar NAME[=a,b]` | unique name and optional plan | insert a fresh bar at zero in the active order. |
 | `@sort-bars MODE` | `index`, `name`, `newest-first`, `oldest-first` | sort unpinned bars now and keep that order active. |
 | `@move-bar NAME INDEX` | name and zero-based destination | move an unpinned bar and switch to manual order. |
@@ -839,8 +916,7 @@ is the effective total. use `@set-total` when the work count differs.
 
 ### json protocol
 
-one json object per line. unknown fields are rejected, so keep payloads to
-the fields listed. fields default to their zero values unless marked required.
+one JSON object per line. use `update` to set counters and a label together. `value` requires an explicit number. in compatibility mode some legacy events ignore unrelated fields. use `--strict` or `check` to flag those mistakes.
 `subphase` requires either `name` or `index`; `set_subphases` requires an array.
 progress and formatting events accept either `bar` (name) or `bar_index` (zero-based).
 `on_complete` is global and takes neither selector.
@@ -849,8 +925,13 @@ progress and formatting events accept either `bar` (name) or `bar_index` (zero-b
 |---|---|---|
 | `format` | `template` | replace the first row, e.g. `{"type":"format","template":"%p %{percent:2}"}`. |
 | `detail_format` | `template` or `templates` | replace the detail rows with a string or an array of strings. use `""` or `[]` to clear. |
-| `reset_format` | optional selector | [reset the layout](#changing-formats-at-runtime), e.g. `{"type":"reset_format","bar":"worker-a"}`. |
-| `add_bar` | `bar`, optional `total` and `phases` | insert a named bar, optionally with a structured phase plan. |
+| `reset_format` | optional `part` and selector | [reset the layout](#changing-formats-at-runtime), e.g. `{"type":"reset_format","bar":"worker-a"}`. |
+| `add_bar` | `bar` and optional [worker fields](#configuring-a-run) | create a worker. |
+| `update` | one or more worker fields | patch an existing worker, optionally guarded by `if_generation`. |
+| `appearance` | `appearance` object | change visual settings. |
+| `pause`, `resume`, `finish`, `fail`, `cancel` | optional selector | change lifecycle state. |
+| `complete_on` | optional `name` | select a completion owner or restore all-bars completion. |
+| `close` | none | exit without completing. |
 | `sort_bars` | `by` (string) | change the active order, e.g. `{"type":"sort_bars","by":"name"}`. |
 | `move_bar` | `bar` and `index` | move a bar, e.g. `{"type":"move_bar","bar":"run","index":0}`. |
 | `pin_top`, `pin_bottom`, `unpin` | `bar` | change a pin by name, e.g. `{"type":"pin_top","bar":"run"}`. |
@@ -881,7 +962,7 @@ printf '{"type":"reset","total":4,"phases":["a","b","c","d"]}\n{"type":"meta","m
   (`testdata/phase-files/phases.txt`).
 - **json array of strings or objects** when the extension is `.json`. an object has `name` and optional `subphases` (an array of nonempty strings). unknown object fields and deeper nesting are rejected. flat arrays remain supported (`testdata/phase-files/phases.json`); see `testdata/phase-files/subphases.json` for children. json `reset` accepts the same plan format.
 
-if `--total` is `0`, it is set to the number of parent phases; children never add steps.
+with a zero or omitted total, the effective total follows the number of parent phases as the plan changes. children never add steps.
 
 ## progress semantics
 
@@ -892,7 +973,7 @@ row all use the effective total, so a run driven purely by a phase plan
 works without an explicit total. with an effective total of `0` the bar
 stays empty and the percent reads `0%`.
 
-**value to phase mapping.** when the value changes (tick, inc, or value), the
+**value to phase mapping.** in the default `step` mode, when the value changes (tick, inc, or value), the
 current phase follows the whole part of the value. values 0 and 1 map to
 the first phase, 2 maps to the second, and so on up to the last phase.
 to highlight the next phase immediately after a step finishes, send its
@@ -906,11 +987,9 @@ next value change. json `value` and `tick` can include optional `phase` and `sub
 the label and meta map, drop rate samples, and restart the `%{timer}` clock.
 the display value snaps to 0 immediately rather than animating down.
 
-**rate and eta.** the renderer keeps the last 8 value samples with
+**rate and ETA.** the renderer keeps the last 8 value samples with
 timestamps. `%{rate}` is the slope between the oldest and newest retained
-sample. `%{eta}` is `(total - value) / rate`, or `0s` when the rate is nonpositive
-or the work is complete. rate and eta are based on progress samples; they
-retain their last estimate during a stall until another value update arrives.
+sample. `%{eta}` divides remaining work by the rate. completed work shows zero time. an unavailable estimate shows `—` or `-` in ASCII. `--stale-after` also expires rate and ETA after a pause in progress. without a cutoff the last sample remains in use.
 
 **smoothing.** value events update the target immediately, and each frame
 the displayed fill moves `--lerp` of the remaining gap. the percent text and
@@ -955,7 +1034,15 @@ an error, as is an unterminated `%{`. startup templates are validated before the
 | `%t`, `%{timer}` | elapsed time since the renderer started or the last reset, truncated to whole seconds, for example `1m5s`. |
 | `%{phases}` | the whole phase plan as a strip with the current phase highlighted. see [Phase strip](#phase-strip). |
 | `%{meta:KEY}` | the value of `KEY` from `@meta`, or empty. |
-| unknown `%{name}` | empty string. not an error. |
+| `%{remaining}`, `%{remaining:2:7}` | work left, with the same precision and width options as `value`. |
+| `%{status}`, `%{unit}` | lifecycle state and unit name. |
+| `%{timer:clock}`, `%{eta:short}`, `%{idle}` | elapsed active time, estimate and time since last update. all three accept `:short` or `:clock`. |
+| `%{rate:bytes}`, `%{rate:items}` | IEC bytes or items per second. |
+| `%{bar:run:value}`, `%{bar:run:total}` | current rounded value and total of the worker named `run`. |
+| `%{sum:value}`, `%{sum:total}` | sum across workers with the same unit, including hidden workers. assign distinct units to unrelated counters. |
+| `%{count:done}` | count all bars in one state. also accepts `running`, `paused`, `failed` or `cancelled`. |
+| `%12{label}`, `%12{bar:right}` | align and shorten text by terminal columns. `bar`, `label`, `phase`, `subphase`, `status` and `unit` accept `left`, `center` or `right`. `%12{meta:key}` aligns left. |
+| unknown `%{name}` | empty in compatibility mode, rejected by `--strict`. |
 
 ### examples
 
@@ -1017,7 +1104,7 @@ details worth knowing:
   rather than half-drawn.
 - if you use `%{phases}` more than once, all copies share one scroll
   position, driven by the width prefix of the first occurrence.
-- the saturation pulse runs whether or not `--tint-animation` is set. with a
+- the saturation pulse runs independently of `--tint-animation` unless `--reduced-motion` is enabled. with a
   fully saturated `--gradient-end` such as the default blue, only the
   desaturating half of the pulse is visible.
 
@@ -1108,7 +1195,7 @@ use a comma-separated list to layer effects. see [composable animations](#compos
 
 keep paths short: macos permits 103 path bytes and linux 107, reserving a terminator in their 104/108-byte `sun_path` fields. deep scratchpad paths and macos `$TMPDIR` can exceed this. path validation reports the actual byte count and platform limit before binding, with a hint to use a shorter directory. `tmux-start` creates a short private directory automatically.
 
-socket mode stays alive across client disconnects and completion unless a hook closes it. raw newline-delimited clients remain supported; the renderer processes one connection at a time. use the built-in sender for acknowledged delivery:
+socket mode stays alive across disconnects. up to 32 simultaneous readers share one serialized stream of complete batches. raw newline-delimited clients keep per-connection ordering. use [status and request IDs](#inspecting-and-retrying-updates) to recover from communication errors. use the built-in sender for acknowledged delivery:
 
 ```sh
 ./progress-bar-3000 send --socket-path "$sock" '@value 1' '@phase-name test'
@@ -1141,7 +1228,7 @@ successful response:
 {"protocol":"progress-bar-3000/send-v1","ok":true,"count":2}
 ```
 
-a rejection returns `ok:false`, `count:0`, and an `error` string. batches are limited to 256 events and 1 mib of encoded request data. the built-in sender limits replies to 64 kib. raw clients receive no application acknowledgement; the skill retains a legacy fallback in its appendix.
+a rejection returns `ok:false`, `count:0`, and an `error` string. batches are limited to 256 events and 1 mib of encoded request data. the built-in sender limits acknowledgements to 64 KiB. an optional `request_id` string enables replay detection. a query uses `{"protocol":"progress-bar-3000/status-v1","bar":"run"}` with an optional bar. successful replies include a `status` snapshot. the status client accepts up to 16 MiB. raw clients receive no application acknowledgement; the skill retains a legacy fallback in its appendix.
 
 ### one-call tmux bootstrap
 
@@ -1155,7 +1242,11 @@ the command prints json handles: `pane`, `socket`, `pid`, and `window`. retain t
 
 | bootstrap flag | default | description |
 |---|---|---|
-| `--phases a,b,c` | required without `--bar` | nonempty comma-separated phase names |
+| `--phases a,b,c` | optional with a file or named bars | nonempty comma-separated phase names |
+| `--phase-file FILE`, `--phase NAME` | none | load a single plan and optionally select its initial phase |
+| `--config FILE`, `--current N` | none, 0 | load [worker settings](#configuring-a-run) or set starting progress |
+| `--max-rows N`, `--hide-empty` | unlimited, false | bound the viewport and hide empty detail rows |
+| `--stale-after D`, `--linger D` | 0, 0 | expire idle estimates or delay automatic closure |
 | `--bar NAME[=a,b]` | single `main` | repeat for [named bars](#named-bars) instead of `--phases` |
 | `--bar-sort MODE` | `index` | [order bars](#sorting-and-moving-bars) by `index`, `name`, `newest-first` or `oldest-first` |
 | `--pin-top NAME`, `--pin-bottom NAME` | none | [pin bars](#pinning-bars) above or below the sorted rows (repeatable). |
@@ -1177,11 +1268,11 @@ use this starting layout for two decimal places and a stable percentage width.
 
 bootstrap requires `TMUX` and the agent's own `TMUX_PANE`. it validates the inherited server PID and uses the socket from `TMUX` with `-S` for every tmux operation, including cleanup. malformed context or a replacement server fails before splitting. pane IDs are local to each server.
 
-`tmux-start` splits below the calling pane and verifies that the new pane belongs to the same window. the initial height is the number of bars times the rows per bar. adding or removing bars and [changing detail rows](#changing-formats-at-runtime) resize the same pane to the sum of all bar heights. the defaults are `gradient-granular`, cycling tint and a `%{phases}` detail row per bar. `--clear-border-format` clears the new pane's border text and leaves the border line in place.
+`tmux-start` splits below the calling pane and verifies that the new pane belongs to the same window. initial height accounts for individual templates and the configured row limit. appearance, colour, background, animation, FPS, smoothing, `--indeterminate` and `--reduced-motion` flags also work here. adding or removing bars and [changing detail rows](#changing-formats-at-runtime) resize the same pane to the sum of all bar heights. the defaults are `gradient-granular`, cycling tint and a `%{phases}` detail row per bar. `--clear-border-format` clears the new pane's border text and leaves the border line in place.
 
 if the parent pane is missing, the agent may have inherited stale tmux variables after a pane closed or the server restarted. tmux can return an empty window id with exit zero; older binaries report `tmux returned an invalid parent window id ""`. refresh both `TMUX` and `TMUX_PANE` from the intended live pane in the agent/tool host's environment before retrying. do not substitute an arbitrary active pane. the [skill's recovery instructions](skills/progress-bar-3000/SKILL.md#stale-tmux-environment) include read-only diagnostic commands.
 
-single-bar startup sends `@set-phases` first. named startup supplies the plans directly to the renderer. both register cleanup when requested and verify the initial pane height and layout before returning success. failed startup rolls back owned resources. completion is acknowledged before the hook removes the socket directory and pane. if later task work fails below 100%, the caller must remove the saved owned pane and directory explicitly; do not fake completion to clean up. the [agent skill](skills/progress-bar-3000/SKILL.md) provides the complete workflow and honest milestone rules.
+the bootstrap validates settings before splitting and rolls back its own resources on startup failure. each worker can have a different height. the renderer acknowledges the final batch before exiting and removing its socket. it closes automatically on successful completion unless you pass `--auto-close=false`. use `close --socket-path "$sock"` for manual dismissal. user completion hooks are independent of pane cleanup. the [agent skill](skills/progress-bar-3000/SKILL.md) describes how to track and verify ownership.
 
 ## claude code plugin
 
@@ -1211,8 +1302,7 @@ on `@close` or at session end. `/progress-bar` shows the current pane.
 set `binary` to select the executable, `format` for the first row,
 `barSort` for worker ordering and `pinMain` to `top` or `bottom` to keep
 the opening bar in place. leave `pinMain` empty to sort all bars together.
-the mod waits for all bars to finish. use `tmux-start --complete-on NAME`
-directly for a designated completion bar. Codex and other agents can use
+the mod waits for all bars to finish by default. set `completeOn` to `main` to let the opening bar control automatic closure. Codex and other agents can use
 the [bundled skill](skills/progress-bar-3000/SKILL.md).
 
 ## development
@@ -1246,8 +1336,7 @@ rendering assertions.
 
 ## known quirks
 
-- **stdout must be a tty.** redirecting stdout to a file or pipe exits with
-  `stdout must be a TTY for progress rendering`.
+- **interactive output needs a TTY.** use `--stderr` when stdout is a pipeline, or request a `plain` or `json` report.
 - **interactive stdin is not read for events.** when stdin is a terminal,
   bubble tea owns it for keystrokes and the event reader is disabled. typing
   `@tick` at the prompt does nothing. use `--socket-path` to feed events
@@ -1260,10 +1349,7 @@ rendering assertions.
   and meta. send it before any ticks, or resend the value afterwards.
 - **duplicate phase output.** the default `--format` prints `%{phase}`, and so
   does `--detail=phase`. drop one of them.
-- **pane too short hides the bar first.** bubble tea trims frames from the
-  top when the terminal has fewer rows than the frame, so an undersized tmux
-  pane shows the bottom detail rows and drops the bar. give the pane one row
-  per printed row.
+- **short panes collapse details and workers.** pin important bars and use `status` for the full list.
 - **stdin EOF ends the display.** closing the pipe shows the last reported
   value and exits. it does not advance incomplete work to 100%.
   use socket mode for fallible workflows where the final state matters.

@@ -1,48 +1,55 @@
-# claude code mod
+# Claude Code mod
 
-a claude code mod that drives the `progress-bar-3000` renderer in a dedicated
-tmux pane split below claude's own pane. for claude code it replaces the
+a Claude Code mod that drives the `progress-bar-3000` renderer in a dedicated
+tmux pane split below Claude's own pane. for Claude Code it replaces the
 skill: the model calls one tool instead of composing shell commands, and the
-mod looks after the pane from start to finish. other agents, such as codex,
+mod looks after the pane from start to finish. other agents, such as Codex,
 keep using [the skill](../skills/progress-bar-3000/SKILL.md).
 
-claude code itself draws nothing, so the bar animates in its own pane and
-costs the prompt's ui thread nothing.
+the bar animates in its own pane, keeping Claude Code's prompt responsive.
 
 ## how it works
 
 - the tool is `mcp__progress-bar-3000__progress`. it takes `{events: string[]}`,
-  using the renderer's own event lines (`@value 1`, `@phase-name test`, json
+  using the renderer's own event lines (`@value 1`, `@phase-name test`, JSON
   objects, ...).
 - if no bar is running, the batch must open with `@set-phases a,b,c`, or with
-  a json `reset` that carries `phases`. the mod then runs
-  `progress-bar-3000 tmux-start --phases ... --width full --output json`
-  against `$TMUX_PANE`. the pane splits from claude's own pane, whichever
-  window is in view. the mod clears the new pane's `pane-border-format` and
-  keeps the returned handles in mod state.
+  a JSON `reset` that carries `phases`. the mod translates legacy JSON
+  `set_phases` events to `reset`. it starts the renderer with
+  `tmux-start --phases ... --width full --output json --clear-border-format`.
+  the renderer checks `TMUX` and `TMUX_PANE` together, splits Claude's own
+  pane and clears only the new pane's border text. the mod saves the handles.
 - fractional updates such as `@value 1.25` count toward progress even when
   the display rounds to whole percentages.
 - every other batch goes through `progress-bar-3000 send --socket-path ...`.
   that command exits zero only once the renderer has applied the whole batch.
   if the renderer rejects a batch, the model gets the renderer's error.
-- with v0.7.0 or newer, add a worker after the opening plan using
+- add a worker after the opening plan using
   `@add-bar worker=load,play`. target updates with `@bar main @tick` or
   `@bar worker @value 1`. remove the worker with `@remove-bar worker`.
-  the mod uses the default completion rule, so all active bars must finish.
-  for a designated completion bar, use [named bars](../README.md#named-bars)
-  via `tmux-start --complete-on NAME` directly.
-- at 100%, the hook that `tmux-start` registered removes the socket directory
-  and kills the pane. the next batch sees that the pane's pid no longer
-  matches, and forgets the pane.
-- `@close`, which must be the last event in its batch, kills only the pane the
-  mod owns, after checking its pid. it also removes the pane's socket
-  directory. the mod does the same at session end.
-- the mod refuses `@on-complete` and json `on_complete`, because they would
-  replace the cleanup hook.
+  `@bar worker @pause`, `@bar worker @resume`, `@bar worker @finish`,
+  `@bar worker @fail` and `@bar worker @cancel` control that worker. use
+  `{"type":"update","bar":"worker","value":2,"total":5,"phase":"play"}`
+  to change several fields at once.
+- before reusing a pane, the mod queries `status --socket-path ... --json`
+  and checks that the renderer PID matches the saved pane PID. if automatic
+  cleanup has removed the socket, the next task can open a fresh pane.
+  a timeout or PID mismatch preserves the handles and stops the operation.
+- `@close` must be the last event in a batch. the mod sends any preceding
+  events, then runs `close --socket-path ...` for the verified renderer.
+  the renderer owns pane and socket cleanup. the mod requests the same
+  cleanup at session end. it refuses JSON `close` and shell hooks
+  (`@on-complete` and JSON `on_complete`).
 - `/progress-bar` shows the pane, `/progress-bar close` closes it, and
   `/progress-bar @value 1 ; @phase-name test` sends events.
 
 ## config
+
+set `completeOn` to `main` to close the pane when the opening bar finishes,
+even with unfinished workers. leave it empty to wait for all active bars.
+after adding a worker, use `@complete-on worker` to make it responsible for
+completion, `@complete-on main` to return control to the opening bar or
+`@complete-on` alone to wait for all bars.
 
 `barSort` sets the initial [bar order](../README.md#sorting-and-moving-bars)
 with renderer v0.8.1 or newer. leave it empty for the
@@ -58,8 +65,8 @@ or `@unpin NAME` to [change pins](../README.md#pinning-bars) while running.
 pins do not affect completion.
 
 `binary` is the path to the renderer. leave it empty to use the binary that
-`make build` puts in the checkout above this directory. it needs v0.4.0 or
-newer, for `tmux-start` and `send`.
+`make build` puts in the checkout above this directory. use a matching build
+with `tmux-start`, `send`, `status` and `close`.
 
 `format` sets the first row when a new pane opens. leave it empty for the
 default `%p %{percent}`. set it to `%p %{percent:2:7} %{rate:1}` for a

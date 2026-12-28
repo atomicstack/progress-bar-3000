@@ -16,9 +16,11 @@ import (
 	"syscall"
 	"time"
 
+	"progress-bar-3000/internal/app"
 	"progress-bar-3000/internal/config"
 	fmtx "progress-bar-3000/internal/format"
 	"progress-bar-3000/internal/input"
+	"progress-bar-3000/internal/render"
 
 	"github.com/spf13/cobra"
 )
@@ -38,6 +40,12 @@ type tmuxDependencies struct {
 }
 
 type tmuxStartOptions struct {
+	phaseFile, phase  string
+	initialText       bool
+	doc               document
+	rendererFlags     []string
+	plannedHeight     int
+	current           float64
 	phases            string
 	barSpecs          []string
 	bars              []config.Bar
@@ -67,6 +75,7 @@ func newTmuxStartCommand() *cobra.Command {
 
 func newTmuxStartCommandWith(deps tmuxDependencies) *cobra.Command {
 	options := tmuxStartOptions{}
+	var file string
 	cmd := &cobra.Command{
 		Use: "tmux-start", Short: "start an initialized tmux progress pane",
 		Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true,
@@ -74,11 +83,50 @@ func newTmuxStartCommandWith(deps tmuxDependencies) *cobra.Command {
 			if deps.getenv("TMUX") == "" || deps.getenv("TMUX_PANE") == "" {
 				return fmt.Errorf("tmux-start requires TMUX and TMUX_PANE; run inside tmux")
 			}
+			doc, err := loadDocument(cmd, file, &options.barSpecs)
+			if err != nil {
+				return err
+			}
+			options.doc = doc
+			options.rendererFlags = forwardSharedFlags(cmd)
+			if options.phaseFile != "" {
+				if len(options.barSpecs) > 0 {
+					return fmt.Errorf("--phase-file cannot be combined with named bars")
+				}
+				absolute, err := filepath.Abs(options.phaseFile)
+				if err != nil {
+					return err
+				}
+				options.rendererFlags = append(options.rendererFlags, "--phase-file", absolute, "--phase", options.phase)
+			} else if options.phase != "" {
+				return fmt.Errorf("--phase requires --phase-file")
+			}
+			options.current, _ = cmd.Flags().GetFloat64("current")
 			if len(options.barSpecs) > 0 && !cmd.Flags().Changed("format") {
 				options.format = config.NamedFormat
 			}
 			phases, err := options.validate(cmd.Flags().Changed("total"))
 			if err != nil {
+				return err
+			}
+			preview := rendererCommand(func(c config.Config) error {
+				if len(phases) > 0 && c.HideEmpty {
+					// Single-bar bootstrap installs its plan by socket after splitting.
+					raw, _ := json.Marshal(map[string]any{"type": "update", "phases": phases, "value": c.Current})
+					c.Initial = append(c.Initial, string(raw))
+				}
+				m, err := app.Prepare(c)
+				if err != nil {
+					return err
+				}
+				if c.Indeterminate || c.PhaseFile != "" || len(c.Initial) > 0 || c.Defaults != "" || c.MaxRows > 0 || c.HideEmpty {
+					options.plannedHeight = m.Rows()
+					options.initialText = strings.TrimSpace(render.StripANSI(m.View().Content)) != ""
+				}
+				return nil
+			})
+			preview.SetArgs(options.rendererArgs(file))
+			if err = preview.Execute(); err != nil {
 				return err
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -88,12 +136,16 @@ func newTmuxStartCommandWith(deps tmuxDependencies) *cobra.Command {
 			return startTmux(ctx, deps, options, phases, cmd.OutOrStdout())
 		},
 	}
+	addSharedFlags(cmd)
+	cmd.Flags().StringVar(&file, "config", "", "JSON startup configuration")
 	cmd.Flags().StringVar(&options.phases, "phases", "", "comma-separated phase names for a single bar")
 	cmd.Flags().StringArrayVar(&options.barSpecs, "bar", nil, "named bar with optional phases, e.g. api=build,test (repeatable)")
 	addBarOrderFlags(cmd, &options.barSort, &options.barPins)
 	cmd.Flags().StringVar(&options.completeOn, "complete-on", "", "bar that triggers auto-close (default all bars)")
 	cmd.Flags().StringArrayVar(&options.details, "detail-format", []string{"%{phases}"}, "detail row per bar (repeatable, empty for compact layout)")
-	cmd.MarkFlagsMutuallyExclusive("bar", "phases")
+	cmd.Flags().StringVar(&options.phaseFile, "phase-file", "", "initial single-bar plan file")
+	cmd.Flags().StringVar(&options.phase, "phase", "", "starting phase from --phase-file")
+	cmd.MarkFlagsMutuallyExclusive("bar", "phases", "phase-file")
 	cmd.Flags().IntVar(&options.total, "total", 0, "total steps (defaults to the number of phases)")
 	cmd.Flags().StringVar(&options.width, "width", "full", "bar width: full, 0 (90% automatic), or positive columns")
 	cmd.Flags().StringVar(&options.format, "format", "%p %{percent}", "single-line first row template, e.g. '%p %{percent:2:7}'")
@@ -123,7 +175,7 @@ func (options *tmuxStartOptions) validate(totalSet bool) ([]string, error) {
 		case config.SortNewestFirst:
 			slices.Reverse(options.bars)
 		}
-	} else {
+	} else if options.phaseFile == "" {
 		if strings.TrimSpace(options.phases) == "" {
 			return nil, fmt.Errorf("--phases or --bar is required")
 		}
@@ -131,9 +183,6 @@ func (options *tmuxStartOptions) validate(totalSet bool) ([]string, error) {
 		phases, err = config.ParsePhaseNames(options.phases)
 		if err != nil {
 			return nil, fmt.Errorf("--phases: %w", err)
-		}
-		if !totalSet {
-			options.total = len(phases)
 		}
 	}
 	if err := options.barPins.Validate(options.bars); err != nil {
@@ -235,30 +284,19 @@ func startTmux(
 		return fmt.Errorf("create private socket directory: %w", err)
 	}
 	handles := tmuxHandles{Socket: filepath.Join(directory, "p.sock")}
-	args := []string{executable, "--tmux-resize",
-		"--socket-path", handles.Socket,
-		"--total", strconv.Itoa(options.total),
-		"--width", options.width,
-		"--style", "gradient-granular",
-		"--tint-animation=cycle",
-		"--format", options.format,
-		"--bar-sort", string(options.barSort),
+	// The renderer reads the same bytes we validated even if the user's
+	// file changes or the new pane starts in a different working directory.
+	var file string
+	if options.doc.source != nil {
+		file = filepath.Join(directory, "startup.json")
+		if err := os.WriteFile(file, options.doc.source, 0600); err != nil {
+			_ = os.Remove(directory)
+			return fmt.Errorf("stage pane configuration: %w", err)
+		}
+		defer func() { _ = os.Remove(file) }()
 	}
-	for _, detail := range options.details {
-		args = append(args, "--detail-format", detail)
-	}
-	for _, spec := range options.barSpecs {
-		args = append(args, "--bar", spec)
-	}
-	for _, name := range options.barPins.Top {
-		args = append(args, "--pin-top", name)
-	}
-	for _, name := range options.barPins.Bottom {
-		args = append(args, "--pin-bottom", name)
-	}
-	if options.completeOn != "" {
-		args = append(args, "--complete-on", options.completeOn)
-	}
+	args := []string{executable, "--tmux-resize", "--socket-path", handles.Socket}
+	args = append(args, options.rendererArgs(file)...)
 	renderer := "exec " + shellCommand(args)
 	defer func() {
 		if err == nil {
@@ -310,22 +348,22 @@ func startTmux(
 			return fmt.Errorf("set progress pane border: %w", err)
 		}
 	}
+	// An inherited remain-on-exit option would leave a dead pane behind
+	// after close or automatic completion. Change only the owned child.
+	if _, err := deps.run(ctx, "set-option", "-p", "-t", handles.Pane, "remain-on-exit", "off"); err != nil {
+		return fmt.Errorf("set progress pane exit behaviour: %w", err)
+	}
 	if err := waitForSocket(ctx, handles.Socket); err != nil {
 		return err
 	}
-	events := []string{"@bar-index 0 @phase 0"}
+	// Confirm the renderer is accepting requests without changing any
+	// per-bar selections or commandeering the user's completion hook.
+	events := []string{"@sort-bars " + string(options.barSort)}
 	if len(phases) > 0 {
-		events = []string{
-			"@set-phases " + strings.Join(phases, ","),
-			"@set-total " + strconv.Itoa(options.total),
-			"@value 0",
-			"@phase-name " + phases[0],
+		events = []string{"@set-phases " + strings.Join(phases, ","), "@set-total " + strconv.Itoa(options.total), "@value " + strconv.FormatFloat(options.current, 'g', -1, 64)}
+		if options.current == 0 {
+			events = append(events, "@phase-name "+phases[0])
 		}
-	}
-	if options.autoClose {
-		hook := "rm -f -- " + shellQuote(handles.Socket) + "; rmdir -- " + shellQuote(directory) +
-			"; tmux -S " + shellQuote(socket) + " kill-pane -t " + shellQuote(handles.Pane)
-		events = append(events, "@on-complete "+hook)
 	}
 	if err := deps.send(ctx, handles.Socket, events); err != nil {
 		return fmt.Errorf("initialize progress pane: %w", err)
@@ -478,11 +516,19 @@ func shellCommand(args []string) string {
 	return strings.Join(quoted, " ")
 }
 
-func (o tmuxStartOptions) height() int { return max(1, len(o.bars)) * o.rowsPerBar }
+func (o tmuxStartOptions) height() int {
+	if o.plannedHeight > 0 {
+		return o.plannedHeight
+	}
+	return max(1, len(o.bars)) * o.rowsPerBar
+}
 
 func (o tmuxStartOptions) frameReady(rows []string) bool {
 	if len(rows) != o.height() {
 		return false
+	}
+	if o.plannedHeight > 0 {
+		return !o.initialText || strings.TrimSpace(strings.Join(rows, "")) != ""
 	}
 	for i := range max(1, len(o.bars)) {
 		row := i * o.rowsPerBar

@@ -9,7 +9,7 @@ import (
 
 // Compile every row before applying any events in the batch. A non-nil
 // empty detail list hides inherited rows until the override is reset.
-func formatEvent(kind Kind, rows []string) (Event, error) {
+func formatEvent(kind Kind, rows []string, strict bool) (Event, error) {
 	event := Event{Kind: kind, Templates: make([]fmtx.Template, 0, len(rows))}
 	for i, row := range rows {
 		if strings.ContainsAny(row, "\r\n\x00") {
@@ -22,6 +22,9 @@ func formatEvent(kind Kind, rows []string) (Event, error) {
 			continue
 		}
 		t, err := fmtx.Parse(row)
+		if err == nil && strict {
+			err = fmtx.ValidateStrict(row)
+		}
 		if err != nil {
 			return Event{}, fmt.Errorf("%s row %d: %w", kind, i+1, err)
 		}

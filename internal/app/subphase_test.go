@@ -116,7 +116,7 @@ func TestSubphaseBootstrapAndRendering(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if state.CurrentPhase() != "build" || state.Total != 4 {
+		if state.CurrentPhase() != "build" || state.EffectiveTotal() != 4 {
 			t.Fatalf("bootstrap changed parent identity or total: %q, %d", state.CurrentPhase(), state.Total)
 		}
 		m := NewModel(cfg, state)

@@ -21,7 +21,9 @@ type PhasesOptions struct {
 	Width int
 	// Offset is the first strip column to display, already lerped by the
 	// caller. It is clamped to the strip.
-	Offset    int
+	Offset int
+	// Snap uses the current phase target immediately, even before the first frame.
+	Snap      bool
 	Profile   Profile
 	Highlight RGB
 	ASCII     bool
@@ -84,6 +86,9 @@ func RenderPhases(opts PhasesOptions) (text string, targetOffset int) {
 		maxOffset = 0
 	}
 	offset := opts.Offset
+	if opts.Snap {
+		offset = targetOffset
+	}
 	if offset < 0 {
 		offset = 0
 	}

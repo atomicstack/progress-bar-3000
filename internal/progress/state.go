@@ -1,6 +1,7 @@
 package progress
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -16,6 +17,8 @@ type State struct {
 	DisplayValue float64
 	Phases       []string
 	PhaseIndex   int
+	PhaseMode    string
+	Unit         string
 	// PreviousPhaseIndex and PhaseChangedAt describe the most recent phase
 	// transition so renderers can crossfade between the two phases.
 	PreviousPhaseIndex int
@@ -26,9 +29,13 @@ type State struct {
 	// bootstrapped or last reset. A zero value renders as "0s".
 	StartedAt time.Time
 
-	updatedAt time.Time
-	samples   []sample
-	subphases map[int]subphaseState
+	updatedAt  time.Time
+	progressAt time.Time
+	status     string
+	stoppedAt  time.Time
+	pausedFor  time.Duration
+	samples    []sample
+	subphases  map[int]subphaseState
 }
 
 type subphaseState struct {
@@ -41,29 +48,62 @@ type sample struct {
 	value float64
 }
 
+// Clone copies all mutable state for speculative batch application.
+func (s State) Clone() State {
+	s.Phases = slices.Clone(s.Phases)
+	s.samples = slices.Clone(s.samples)
+	s.Meta = maps.Clone(s.Meta)
+	s.subphases = maps.Clone(s.subphases)
+	for parent, children := range s.subphases {
+		children.names = slices.Clone(children.names)
+		s.subphases[parent] = children
+	}
+	return s
+}
+
+// Plan returns a snapshot that callers may edit independently.
+func (s *State) Plan() input.PhasePlan {
+	plan := input.PhasePlan{Names: slices.Clone(s.Phases)}
+	if len(s.subphases) > 0 {
+		plan.Subphases = make(map[int][]string, len(s.subphases))
+		for parent, children := range s.subphases {
+			plan.Subphases[parent] = slices.Clone(children.names)
+		}
+	}
+	return plan
+}
+
 func (s *State) Apply(evt input.Event, now time.Time) {
+	if s.PhaseMode == "" {
+		s.PhaseMode = "step"
+	}
 	switch evt.Kind {
+	case input.KindPause, input.KindResume, input.KindFinish, input.KindFail, input.KindCancel:
+		s.changeStatus(evt.Kind, now)
 	case input.KindTick, input.KindIncrement:
 		delta := evt.Amount
 		if evt.Kind == input.KindTick && delta == 0 {
 			delta = 1
 		}
-		s.setValue(s.Value+delta, evt, now)
-		// A plain input line ticks and carries its text as the label; an
-		// unlabelled tick must not wipe the label a previous one set.
-		if evt.Label != "" {
-			s.Label = evt.Label
-		}
+		evt.Value = s.Value + delta
+		fallthrough
 	case input.KindValue:
-		s.setValue(evt.Value, evt, now)
+		evt.HasValue = true
+		fallthrough
+	case input.KindUpdate, input.KindAddBar:
+		s.update(evt, now)
 	case input.KindSetTotal:
 		s.Total = evt.Total
 	case input.KindPhase:
+		index := evt.PhaseIndex
+		if evt.PhaseName != "" {
+			index = slices.Index(s.Phases, evt.PhaseName)
+		}
 		// an invalid parent must not redirect a combined child selection.
-		if evt.SubphaseName != "" && !s.validPhaseEvent(evt) {
+		if index < 0 || index >= len(s.Phases) {
 			break
 		}
-		s.applyPhase(evt, now)
+		s.setPhaseIndex(index, now)
 		if evt.SubphaseName != "" {
 			s.selectSubphase(s.PhaseIndex, evt.SubphaseName, 0)
 		}
@@ -74,7 +114,7 @@ func (s *State) Apply(evt input.Event, now time.Time) {
 	case input.KindLabel:
 		s.Label = evt.Label
 	case input.KindMeta:
-		s.mergeMeta(evt.Meta)
+		s.mergeMeta(evt)
 	case input.KindReset:
 		s.reset(evt, now)
 	}
@@ -145,13 +185,6 @@ func (s *State) parentIndex(name string) int {
 	return -1
 }
 
-func (s *State) validPhaseEvent(evt input.Event) bool {
-	if evt.PhaseName != "" {
-		return slices.Contains(s.Phases, evt.PhaseName)
-	}
-	return evt.PhaseIndex >= 0 && evt.PhaseIndex < len(s.Phases)
-}
-
 func (s *State) setSubphases(parent int, names []string) {
 	if parent < 0 || parent >= len(s.Phases) {
 		return
@@ -211,10 +244,35 @@ func (s *State) ETA() time.Duration {
 	return time.Duration((remaining / rate) * float64(time.Second))
 }
 
-func (s *State) setValue(value float64, evt input.Event, now time.Time) {
-	s.Value = value
-	s.DisplayValue = value
-	parent := phaseIndexForValue(value, len(s.Phases))
+// update resolves the final parent only once, even when a plan edit, a
+// new value and an explicit selection arrive in the same event.
+func (s *State) update(evt input.Event, now time.Time) {
+	parent := s.PhaseIndex
+	if evt.PhaseMode != "" {
+		s.PhaseMode = evt.PhaseMode
+	}
+	if evt.Phases != nil {
+		parent = s.editPlan(evt)
+	}
+	if evt.HasTotal || evt.Total > 0 {
+		s.Total = evt.Total
+	}
+	if evt.HasUnit || evt.Unit != "" {
+		s.Unit = evt.Unit
+	}
+	// A literal blank line clears the label, while an unlabelled tick
+	// keeps the previous label.
+	if evt.HasLabel || evt.Label != "" {
+		s.Label = evt.Label
+	}
+	s.mergeMeta(evt)
+	if evt.HasValue || evt.Value != 0 {
+		s.Value, s.DisplayValue = evt.Value, evt.Value
+		if s.PhaseMode != "manual" {
+			parent = phaseIndexForValue(s.Value, len(s.Phases))
+		}
+		s.recordSample(s.Value, now)
+	}
 	validParent := true
 	if evt.ParentPhase != "" {
 		index := s.parentIndex(evt.ParentPhase)
@@ -223,33 +281,40 @@ func (s *State) setValue(value float64, evt input.Event, now time.Time) {
 			parent = index
 		}
 	}
-	// resolve the final parent once so atomic updates cannot create phantom fades.
 	s.setPhaseIndex(parent, now)
 	if validParent && evt.SubphaseName != "" {
 		s.selectSubphase(parent, evt.SubphaseName, 0)
 	}
-	s.recordSample(value, now)
 }
 
-func (s *State) applyPhase(evt input.Event, now time.Time) {
-	if len(s.Phases) == 0 {
-		s.setPhaseIndex(0, now)
-		return
+func (s *State) replacePlan(evt input.Event) {
+	s.Phases = slices.Clone(evt.Phases)
+	s.subphases = nil
+	for parent, names := range evt.PhaseSubphases {
+		s.setSubphases(parent, names)
 	}
+}
 
-	// Explicit phase names win when present; otherwise fall back to the provided index.
-	if evt.PhaseName != "" {
-		for i, phase := range s.Phases {
-			if phase == evt.PhaseName {
-				s.setPhaseIndex(i, now)
-				return
-			}
+func (s *State) editPlan(evt input.Event) int {
+	current := s.CurrentPhase()
+	// Keep child selections by name as well as the current parent.
+	selected := make(map[string]string, len(s.subphases))
+	for parent, children := range s.subphases {
+		selected[s.Phases[parent]] = children.names[children.index]
+	}
+	s.replacePlan(evt)
+	for parent := range s.subphases {
+		if name, ok := selected[s.Phases[parent]]; ok {
+			s.selectSubphase(parent, name, 0)
 		}
 	}
-
-	if evt.PhaseIndex >= 0 && evt.PhaseIndex < len(s.Phases) {
-		s.setPhaseIndex(evt.PhaseIndex, now)
+	if index := slices.Index(s.Phases, current); index >= 0 {
+		return index
 	}
+	if s.PhaseMode == "manual" {
+		return 0
+	}
+	return phaseIndexForValue(s.Value, len(s.Phases))
 }
 
 // setPhaseIndex is the single place PhaseIndex changes, so every transition
@@ -265,16 +330,17 @@ func (s *State) setPhaseIndex(index int, now time.Time) {
 	s.PhaseChangedAt = now
 }
 
-func (s *State) mergeMeta(meta map[string]string) {
-	if len(meta) == 0 {
+func (s *State) mergeMeta(evt input.Event) {
+	for _, key := range evt.DeleteMeta {
+		delete(s.Meta, key)
+	}
+	if len(evt.Meta) == 0 {
 		return
 	}
 	if s.Meta == nil {
-		s.Meta = make(map[string]string, len(meta))
+		s.Meta = make(map[string]string, len(evt.Meta))
 	}
-	for k, v := range meta {
-		s.Meta[k] = v
-	}
+	maps.Copy(s.Meta, evt.Meta)
 }
 
 func (s *State) reset(evt input.Event, now time.Time) {
@@ -284,17 +350,15 @@ func (s *State) reset(evt input.Event, now time.Time) {
 	s.Meta = nil
 	s.samples = nil
 	s.StartedAt = now
+	s.progressAt = now
+	s.status, s.stoppedAt, s.pausedFor = "", time.Time{}, 0
 
 	if evt.Total > 0 {
 		s.Total = evt.Total
 	}
 	// A nil phase list means "keep the current plan"; an explicit empty slice clears it.
 	if evt.Phases != nil {
-		s.Phases = append([]string(nil), evt.Phases...)
-		s.subphases = nil
-		for parent, names := range evt.PhaseSubphases {
-			s.setSubphases(parent, names)
-		}
+		s.replacePlan(evt)
 	} else {
 		for parent, children := range s.subphases {
 			children.index = 0
@@ -307,7 +371,8 @@ func (s *State) reset(evt input.Event, now time.Time) {
 }
 
 func (s *State) recordSample(value float64, now time.Time) {
-	s.samples = append(s.samples, sample{at: now, value: value})
+	s.progressAt = now
+	s.samples = append(s.samples, sample{at: s.activeTime(now), value: value})
 	if len(s.samples) > rateSampleLimit {
 		s.samples = append([]sample(nil), s.samples[len(s.samples)-rateSampleLimit:]...)
 	}

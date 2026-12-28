@@ -17,10 +17,24 @@ type batchMsg struct {
 	Now    time.Time
 }
 
-func applyRequest(ctx context.Context, mode config.InputMode, request input.Request, send func(tea.Msg)) error {
+func applyRequest(ctx context.Context, cfg config.Config, request input.Request, send func(tea.Msg)) error {
+	if request.Status {
+		done := make(chan struct{})
+		send(statusMsg{bar: request.StatusBar, reply: request.ReplyStatus, done: done})
+		select {
+		case <-done:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	parse := input.ParseLine
+	if cfg.Strict {
+		parse = input.ParseLineStrict
+	}
 	events := make([]input.Event, 0, len(request.Lines))
 	for _, line := range request.Lines {
-		evt, err := input.ParseLine(mode, line)
+		evt, err := parse(cfg.InputMode, line)
 		if err != nil {
 			return err
 		}

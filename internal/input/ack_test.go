@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -47,7 +48,7 @@ func TestSendRequiresValidAcknowledgement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer listener.Close()
+			defer func() { _ = listener.Close() }()
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
@@ -55,7 +56,7 @@ func TestSendRequiresValidAcknowledgement(t *testing.T) {
 				if err != nil {
 					return
 				}
-				defer conn.Close()
+				defer func() { _ = conn.Close() }()
 				_, _ = bufio.NewReader(conn).ReadString('\n')
 				if tc.reply == "stall" {
 					_, _ = io.Copy(io.Discard, conn)
@@ -91,7 +92,7 @@ func TestOversizedSocketClientDoesNotStopRenderer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -109,7 +110,10 @@ func TestOversizedSocketClientDoesNotStopRenderer(t *testing.T) {
 	}
 	cancel()
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("source did not stop")
 	}
@@ -121,7 +125,7 @@ func TestMalformedFramedClientDoesNotStopRenderer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -144,7 +148,10 @@ func TestMalformedFramedClientDoesNotStopRenderer(t *testing.T) {
 	}
 	cancel()
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("source did not stop")
 	}
@@ -166,7 +173,7 @@ func TestSocketAcknowledgesVersionedBatchAfterEmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	emitted := make(chan string, 2)
@@ -176,7 +183,7 @@ func TestSocketAcknowledgesVersionedBatchAfterEmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(time.Second))
 	_, err = conn.Write([]byte(`{"protocol":"progress-bar-3000/send-v1","events":["@value 1","@phase-name test"]}` + "\n"))
 	if err != nil {
@@ -210,8 +217,162 @@ func TestSocketAcknowledgesVersionedBatchAfterEmission(t *testing.T) {
 	}
 	cancel()
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("source did not stop")
 	}
+}
+
+func socketRoundTrip(t *testing.T, path, frame string) string {
+	t.Helper()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(time.Second))
+	if _, err := io.WriteString(conn, frame+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line
+}
+
+func TestRequestIDsReplayWithoutApplyingAgain(t *testing.T) {
+	path := socketTestPath(t)
+	source, err := NewUnixSocketSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	applied := make(chan string, 8)
+	serveTestSocket(t, func() error { return source.Run(t.Context(), func(line string) error { applied <- line; return nil }) })
+
+	frame := `{"protocol":"progress-bar-3000/send-v1","request_id":"job.1","events":["@bar api @tick"]}`
+	ack := socketRoundTrip(t, path, frame)
+	if !strings.Contains(ack, `"ok":true,"count":1`) {
+		t.Fatalf("batch rejected: %s", ack)
+	}
+	if got := socketRoundTrip(t, path, frame); got != ack {
+		t.Fatalf("retry got %s, want %s", got, ack)
+	}
+	if got := socketRoundTrip(t, path, strings.Replace(frame, "api", "web", 1)); !strings.Contains(got, `"ok":false`) || !strings.Contains(got, "request") {
+		t.Fatalf("expected conflicting request rejection, got %s", got)
+	}
+	if got := socketRoundTrip(t, path, strings.Replace(frame, "job.1", "job.2", 1)); got != ack {
+		t.Fatalf("expected new request id to work, got %s", got)
+	}
+	if got := len(applied); got != 2 {
+		t.Fatalf("applied %d times, want 2", got)
+	}
+}
+
+func TestStatusRoutesToApplicationWithoutEvents(t *testing.T) {
+	path := socketTestPath(t)
+	source, err := NewUnixSocketSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	serveTestSocket(t, func() error {
+		return source.(RequestSource).RunRequests(t.Context(), func(request Request) error {
+			if len(request.Lines) != 0 || request.Reply != nil {
+				t.Error("status sent to event handler")
+			}
+			return os.ErrNotExist
+		})
+	})
+	frame := `{"protocol":"progress-bar-3000/status-v1","bar":"api"}`
+	if got := socketRoundTrip(t, path, frame); !strings.Contains(got, os.ErrNotExist.Error()) {
+		t.Fatalf("expected application status error, got %s", got)
+	}
+	if got := socketRoundTrip(t, path, strings.Replace(frame, `"bar":`, `"events":["@tick"],"bar":`, 1)); !strings.Contains(got, `"ok":false`) || strings.Contains(got, os.ErrNotExist.Error()) {
+		t.Fatalf("accepted events in read-only query: %s", got)
+	}
+}
+
+func TestReplayAfterDisconnectAndConcurrentRetries(t *testing.T) {
+	path := socketTestPath(t)
+	source, err := NewUnixSocketSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	applied := make(chan struct{}, 10)
+	serveTestSocket(t, func() error {
+		return source.Run(t.Context(), func(string) error {
+			applied <- struct{}{}
+			return nil
+		})
+	})
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.WriteString(conn, `{"protocol":"progress-bar-3000/send-v1","request_id":"job.1","events":["@tick"]}`+"\n")
+	_ = conn.Close() // deliberately lose the first acknowledgement
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-applied:
+	case <-time.After(time.Second):
+		t.Fatal("original request was not applied")
+	}
+	results := make(chan error, 8)
+	for range cap(results) {
+		go func() { results <- SendWithID(t.Context(), path, []string{"@tick"}, "job.1") }()
+	}
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(applied) != 0 {
+		t.Fatal("retry after disconnect applied twice")
+	}
+}
+
+func TestIdentifiedBatchReplaysSameRejection(t *testing.T) {
+	path := socketTestPath(t)
+	source, err := NewUnixSocketSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	rejections := make(chan struct{}, 2)
+	serveTestSocket(t, func() error {
+		return source.(RequestSource).RunRequests(t.Context(), func(r Request) error {
+			rejections <- struct{}{}
+			return r.Reply(errors.New("rejected " + strings.Repeat("x", 5000)))
+		})
+	})
+	send := func() error { return SendWithID(t.Context(), path, []string{"@tick"}, "job.1") }
+	first, second := send(), send()
+	if first == nil || second == nil || first.Error() != second.Error() || len(rejections) != 1 {
+		t.Fatal("retry did not return the same rejection")
+	}
+}
+
+// Wait for every test reader before the test releases its private socket.
+func serveTestSocket(t *testing.T, run func() error) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- run() }()
+	t.Cleanup(func() {
+		select {
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("socket reader failed to stop")
+		}
+	})
 }

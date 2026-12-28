@@ -182,14 +182,11 @@ func TestUnixSocketSourceWaitsForReconnect(t *testing.T) {
 	defer cancel()
 
 	ready := make(chan error, 1)
-	var mu sync.Mutex
-	var got []string
+	got := make(chan string, 2)
 
 	go func() {
 		ready <- source.Run(ctx, func(line string) error {
-			mu.Lock()
-			got = append(got, line)
-			mu.Unlock()
+			got <- line
 			return nil
 		})
 	}()
@@ -219,25 +216,18 @@ func TestUnixSocketSourceWaitsForReconnect(t *testing.T) {
 		}
 	}
 
-	writeLine("alpha")
-	writeLine("beta")
-
-	deadline = time.Now().Add(2 * time.Second)
-	for {
-		mu.Lock()
-		count := len(got)
-		lines := append([]string(nil), got...)
-		mu.Unlock()
-		if count == 2 {
-			if lines[0] != "alpha" || lines[1] != "beta" {
-				t.Fatalf("Run() emitted %#v, want [alpha beta]", lines)
+	// Independent connections may be read concurrently. Wait until the first
+	// raw event has been observed before testing that a reconnect works.
+	for _, line := range []string{"alpha", "beta"} {
+		writeLine(line)
+		select {
+		case emitted := <-got:
+			if emitted != line {
+				t.Fatalf("got %q, want %q", emitted, line)
 			}
-			break
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for %q", line)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Run() emitted %d lines, want 2: %#v", count, lines)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 
 	cancel()
@@ -319,5 +309,139 @@ func TestUnixSocketSourceCancelsIdleClient(t *testing.T) {
 
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("socket path %q still exists after cancellation", path)
+	}
+}
+
+func TestOpenStreamAllowsAcknowledgedSendAndCancelsAllClients(t *testing.T) {
+	path := socketTestPath(t)
+	source, err := NewUnixSocketSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	lines := make(chan string, 8)
+	done := make(chan error, 1)
+	go func() {
+		done <- source.Run(ctx, func(line string) error { lines <- line; return nil })
+	}()
+	expect := func(want string) {
+		t.Helper()
+		select {
+		case got := <-lines:
+			if got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for %q", want)
+		}
+	}
+	openStream := func(line string) net.Conn {
+		t.Helper()
+		conn, err := net.Dial("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		if _, err := conn.Write([]byte(line + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		expect(line)
+		return conn
+	}
+
+	first := openStream("@bar a @value 1")
+	sendCtx, stopSend := context.WithTimeout(ctx, time.Second)
+	defer stopSend()
+	if err := Send(sendCtx, path, []string{"@bar b @tick", "@bar b @label work"}); err != nil {
+		t.Fatalf("send while a stream was open: %v", err)
+	}
+	expect("@bar b @tick")
+	expect("@bar b @label work")
+	second := openStream("@bar c @value 3")
+	if _, err := first.Write([]byte("@bar a @tick\n@bar a @tick 2\n")); err != nil {
+		t.Fatal(err)
+	}
+	expect("@bar a @tick")
+	expect("@bar a @tick 2")
+
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected cancellation, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancellation did not stop blocked readers")
+	}
+	for _, conn := range []net.Conn{first, second} {
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := conn.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("stream was not closed on cancellation: %v", err)
+		}
+	}
+}
+
+func TestRawSocketRejectionDoesNotStopRenderer(t *testing.T) {
+	path := socketTestPath(t)
+	source, err := NewUnixSocketSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	rejected := make(chan struct{})
+	serveTestSocket(t, func() error {
+		return source.(RequestSource).RunRequests(t.Context(), func(r Request) error {
+			if r.Lines[0] == "bad event" {
+				close(rejected)
+				return errors.New("bad event")
+			}
+			return r.Reply(nil)
+		})
+	})
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.Write([]byte("bad event\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-rejected:
+	case <-time.After(time.Second):
+		t.Fatal("raw event did not reach renderer")
+	}
+	if err := Send(t.Context(), path, []string{"@tick"}); err != nil {
+		t.Fatalf("raw sender stopped the renderer: %v", err)
+	}
+}
+
+func TestCloseStopsBufferedSocketEvents(t *testing.T) {
+	path := socketTestPath(t)
+	source, err := NewUnixSocketSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = source.Close() }()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.Write([]byte("@tick\n@value 5\n")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var emitted []string
+	err = source.Run(ctx, func(line string) error {
+		emitted = append(emitted, line)
+		return source.Close()
+	})
+	if err != nil || len(emitted) != 1 || emitted[0] != "@tick" {
+		t.Fatalf("close emitted %v: %v", emitted, err)
 	}
 }

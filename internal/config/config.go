@@ -2,8 +2,10 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	fmtx "progress-bar-3000/internal/format"
 )
@@ -11,6 +13,7 @@ import (
 type InputMode string
 
 const (
+	InputModeLiteral InputMode = "literal"
 	InputModeAuto    InputMode = "auto"
 	InputModeLines   InputMode = "lines"
 	InputModeValue   InputMode = "value"
@@ -120,35 +123,47 @@ func ParseDetail(s string) ([]DetailKey, error) {
 }
 
 type Config struct {
-	Bars            []Bar
-	BarSort         BarSort
-	BarPins         BarPins
-	CompleteOn      string
-	ResizePane      func(rows int) error
-	Total           int
-	Current         int
-	InputMode       InputMode
-	Format          string
-	Style           Style
-	BackgroundStyle BackgroundStyle
-	BackgroundRune  rune
-	ColorMode       ColorMode
-	GradientStart   string
-	GradientEnd     string
-	PhaseFile       string
-	Phase           string
-	SocketPath      string
-	OnComplete      string
-	OnStart         string
-	Width           int
-	WidthFull       bool
-	Detail          string
-	DetailFormats   []string
-	ClearOnExit     bool
-	FPS             int
-	Lerp            float64
-	TintAnimation   TintAnimation
-	ASCII           bool
+	Indeterminate                    bool
+	PreviewWidth                     int
+	Initial                          []string
+	Defaults                         string
+	ExplicitFormat                   bool
+	Output                           string
+	ToStderr                         bool
+	AutoClose                        bool
+	Linger                           time.Duration
+	Bars                             []Bar
+	BarSort                          BarSort
+	BarPins                          BarPins
+	CompleteOn                       string
+	ResizePane                       func(rows int) error
+	Total                            int
+	Current                          float64
+	MaxRows                          int
+	ReducedMotion, HideEmpty, Strict bool
+	StaleAfter                       time.Duration
+	InputMode                        InputMode
+	Format                           string
+	Style                            Style
+	BackgroundStyle                  BackgroundStyle
+	BackgroundRune                   rune
+	ColorMode                        ColorMode
+	GradientStart                    string
+	GradientEnd                      string
+	PhaseFile                        string
+	Phase                            string
+	SocketPath                       string
+	OnComplete                       string
+	OnStart                          string
+	Width                            int
+	WidthFull                        bool
+	Detail                           string
+	DetailFormats                    []string
+	ClearOnExit                      bool
+	FPS                              int
+	Lerp                             float64
+	TintAnimation                    TintAnimation
+	ASCII                            bool
 }
 
 func (c Config) Validate() error {
@@ -164,10 +179,16 @@ func (c Config) Validate() error {
 	if len(c.Bars) > 0 && (c.PhaseFile != "" || c.Phase != "") {
 		return fmt.Errorf("use --bar NAME=phases or a targeted reset instead of --phase or --phase-file with named bars")
 	}
+	if c.Total < 0 || c.MaxRows < 0 || c.StaleAfter < 0 || c.Linger < 0 {
+		return fmt.Errorf("total, max rows and durations cannot be negative")
+	}
+	if math.IsInf(c.Current, 0) || math.IsNaN(c.Current) || math.IsNaN(c.Lerp) {
+		return fmt.Errorf("initial value and lerp must be finite")
+	}
 	switch c.InputMode {
-	case InputModeAuto, InputModeLines, InputModeValue, InputModeJSON, InputModeControl:
+	case InputModeLiteral, InputModeAuto, InputModeLines, InputModeValue, InputModeJSON, InputModeControl:
 	default:
-		return fmt.Errorf("--input-mode must be one of auto, lines, value, json, control")
+		return fmt.Errorf("--input-mode must be one of auto, literal, lines, value, json, control")
 	}
 
 	switch c.Style {
@@ -196,6 +217,13 @@ func (c Config) Validate() error {
 		return err
 	}
 
+	if c.Strict {
+		for _, raw := range append([]string{c.Format}, c.DetailFormats...) {
+			if err := fmtx.ValidateStrict(raw); err != nil {
+				return err
+			}
+		}
+	}
 	if _, err := fmtx.Parse(c.Format); err != nil {
 		return fmt.Errorf("--format %q: %w", c.Format, err)
 	}

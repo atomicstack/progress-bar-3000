@@ -1,12 +1,14 @@
 package app
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
 // completionHooks owns shell processes independently of Bubble Tea commands so
@@ -66,19 +68,47 @@ func (m *Model) runCompletionHook() {
 }
 
 func (m *Model) takeCompletionCommand() string {
-	if m.completionFired || strings.TrimSpace(m.cfg.OnComplete) == "" || len(m.bars) == 0 {
+	if m.completionFired || strings.TrimSpace(m.cfg.OnComplete) == "" || !m.complete() {
 		return ""
+	}
+	m.completionFired = true
+	return m.cfg.OnComplete
+}
+
+func (m *Model) complete() bool {
+	if len(m.bars) == 0 {
+		return false
 	}
 	for i := range m.bars {
 		b := &m.bars[i]
 		if m.cfg.CompleteOn != "" && b.name != m.cfg.CompleteOn {
 			continue
 		}
-		total := b.state.EffectiveTotal()
-		if total <= 0 || !(b.state.Value >= float64(total)) {
-			return ""
+		if !b.state.Complete() {
+			return false
 		}
 	}
-	m.completionFired = true
-	return m.cfg.OnComplete
+	return true
+}
+
+type closeDeadline uint64
+
+// A new job invalidates the pending deadline. Closing happens after the
+// acknowledgement, by exiting our own renderer process.
+func (m *Model) afterUpdate() tea.Cmd {
+	if m.closing {
+		return tea.Quit
+	}
+	if !m.cfg.AutoClose || !m.complete() {
+		m.waiting = false
+	} else if !m.waiting {
+		if m.cfg.Linger <= 0 {
+			return tea.Quit
+		}
+		m.waiting = true
+		m.deadline++
+		id := m.deadline
+		return tea.Tick(m.cfg.Linger, func(time.Time) tea.Msg { return id })
+	}
+	return nil
 }

@@ -48,7 +48,7 @@ func TestBatchAcknowledgesAppliedStateBeforeCompletionHooks(t *testing.T) {
 
 func TestBatchParsingIsAtomicForRendererInputMode(t *testing.T) {
 	sent := false
-	err := applyRequest(context.Background(), config.InputModeValue, input.Request{Lines: []string{"1", "not a value"}, Reply: func(error) error { return nil }}, func(tea.Msg) { sent = true })
+	err := applyRequest(context.Background(), config.Config{InputMode: config.InputModeValue}, input.Request{Lines: []string{"1", "not a value"}, Reply: func(error) error { return nil }}, func(tea.Msg) { sent = true })
 	if err == nil || sent {
 		t.Fatalf("malformed batch reached model: sent=%v error=%v", sent, err)
 	}

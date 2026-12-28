@@ -8,12 +8,12 @@ const HANDLES = { pane: '%7', socket: '/tmp/pb-123/p.sock', pid: 4242, window: '
 type Runs = { command: { run: (input: never) => Promise<{ text?: string }> } }
 const runCommand = ($: Runs, args = '') => $.command.run({ command: 'progress-bar', args } as never)
 
-type World = { calls: string[][]; alive: boolean; sendFails: string | null; raw: string[][] }
+type World = { calls: string[][]; alive: boolean; sendFails: string | null; statusFails: string | null; closeFails: string | null; pid: number; raw: string[][] }
 
 // stands in for tmux and the renderer binary: records each command, and
 // answers as a pane that lives until it is killed or the bar completes.
 function fakeHost(on: On, env: Record<string, string> = { HOME: '/home/me', TMUX: '/tmp/tmux-501/default,1,0', TMUX_PANE: '%1' }): World {
-  const world: World = { calls: [], alive: false, sendFails: null, raw: [] }
+  const world: World = { calls: [], alive: false, sendFails: null, statusFails: null, closeFails: null, pid: HANDLES.pid, raw: [] }
   mock.env(on, env)
   on('process.run', async (_$, e) => {
     const argv = [...e.argv]
@@ -40,10 +40,14 @@ function fakeHost(on: On, env: Record<string, string> = { HOME: '/home/me', TMUX
     if (argv[0] === 'realpath') {
       return ok('/checkout/claude-code-mod\n')
     }
-    if (argv[0] === 'tmux' && argv[1] === 'display-message') {
-      return ok(world.alive ? `${HANDLES.pid}\n` : '\n')
-    }
-    if (argv[0] === 'tmux' && argv[1] === 'kill-pane') {
+    if (isBin && (argv[1] === 'status' || argv[1] === 'close')) {
+      const error = world.alive ? (argv[1] === 'status' ? world.statusFails : world.closeFails) : 'renderer socket does not exist'
+      if (error !== null) {
+        return { value: { ...result, exitCode: 1, stderr: error } }
+      }
+      if (argv[1] === 'status') {
+        return ok(JSON.stringify({ pid: world.pid, bars: [{ name: 'main', value: 1, total: 3, status: 'running' }] }))
+      }
       world.alive = false
     }
     return ok()
@@ -67,8 +71,8 @@ test('the first batch opens a pane with its plan, then sends the rest over the s
   const result = await $.tool.call({ tool: TOOL, events: ['@set-phases build,test,review', '@phase-name build'] })
   expect(result.deny).toBeUndefined()
   expect(String(result.result)).toContain('opened pane %7')
-  expect(named(world, BIN, 'tmux-start')).toEqual([[BIN, 'tmux-start', '--phases', 'build,test,review', '--width', 'full', '--output', 'json']])
-  expect(named(world, 'tmux', 'set-option')).toEqual([['tmux', 'set-option', '-p', '-t', '%7', 'pane-border-format', '']])
+  expect(named(world, BIN, 'tmux-start')).toEqual([[BIN, 'tmux-start', '--phases', 'build,test,review', '--width', 'full', '--output', 'json', '--clear-border-format']])
+  expect(named(world, 'tmux')).toEqual([])
   expect(named(world, BIN, 'send')).toEqual([[BIN, 'send', '--socket-path', '/tmp/pb-123/p.sock', '--', '@phase-name build']])
 })
 
@@ -129,15 +133,17 @@ test('once the bar completes and its pane closes itself, the next batch opens a 
   expect(named(world, BIN, 'tmux-start').length).toBe(2)
 })
 
-test('@close kills only the owned pane and removes its socket directory', async ($, on) => {
+test('@close uses the verified renderer and leaves cleanup to it', async ($, on) => {
   const world = fakeHost(on)
   await $.tool.call({ tool: TOOL, events: ['@set-phases a,b'] })
   const result = await $.tool.call({ tool: TOOL, events: ['@label failed', '@close'] })
   expect(String(result.result)).toBe('closed pane %7')
   expect(named(world, BIN, 'send').at(-1)?.slice(-1)).toEqual(['@label failed'])
-  expect(named(world, 'tmux', 'kill-pane')).toEqual([['tmux', 'kill-pane', '-t', '%7']])
-  expect(named(world, 'rm')).toEqual([['rm', '-f', '/tmp/pb-123/p.sock']])
-  expect(named(world, 'rmdir')).toEqual([['rmdir', '/tmp/pb-123']])
+  expect(named(world, BIN, 'status')).toEqual([[BIN, 'status', '--socket-path', HANDLES.socket, '--json']])
+  expect(named(world, BIN, 'close')).toEqual([[BIN, 'close', '--socket-path', HANDLES.socket]])
+  expect(named(world, 'tmux')).toEqual([])
+  expect(named(world, 'rm')).toEqual([])
+  expect(named(world, 'rmdir')).toEqual([])
   expect(await runCommand($)).toEqual({ text: 'no bar is running' })
 })
 
@@ -201,4 +207,60 @@ test('live format events keep their templates and targets in a single batch', as
   ]
   await $.tool.call({ tool: TOOL, events: ['@set-phases a,b', ...events] })
   expect(named(world, BIN, 'send')).toEqual([[BIN, 'send', '--socket-path', '/tmp/pb-123/p.sock', '--', ...events]])
+})
+
+test('completeOn selects main independently of pins and worker updates', { options: { completeOn: 'main' } }, async ($, on) => {
+  const world = fakeHost(on)
+  const events = [
+    '@add-bar worker=load,play', '@complete-on worker', '@bar worker @pause', '@bar worker @resume',
+    '{"type":"update","bar":"worker","value":1,"total":3,"if_generation":2}',
+    '@bar worker @finish',
+  ]
+  await $.tool.call({ tool: TOOL, events: ['@set-phases a,b', ...events] })
+  expect(named(world, BIN, 'tmux-start')[0]?.slice(-2)).toEqual(['--complete-on', 'main'])
+  expect(named(world, BIN, 'send')[0]?.slice(-events.length)).toEqual(events)
+})
+
+test('temporary status and close failures preserve the owned pane', async ($, on) => {
+  const world = fakeHost(on)
+  await $.tool.call({ tool: TOOL, events: ['@set-phases a,b'] })
+  world.statusFails = 'timeout reading status'
+  expect(String((await $.tool.call({ tool: TOOL, events: ['@set-phases x,y'] })).deny)).toContain('timeout')
+  expect(String((await runCommand($)).text)).toContain('timeout')
+  world.statusFails = null
+  world.closeFails = 'renderer too busy'
+  expect(String((await $.tool.call({ tool: TOOL, events: ['@close'] })).deny)).toContain('too busy')
+  world.closeFails = null
+  expect(String((await $.tool.call({ tool: TOOL, events: ['@tick'] })).result)).toContain('applied')
+  expect(named(world, BIN, 'tmux-start').length).toBe(1)
+  expect(named(world, BIN, 'send').length).toBe(1)
+})
+
+test('a different renderer at the saved path gets no close or events', async ($, on) => {
+  const world = fakeHost(on)
+  await $.tool.call({ tool: TOOL, events: ['@set-phases a,b'] })
+  world.pid++
+  expect((await $.tool.call({ tool: TOOL, events: ['@close'] })).deny).toBeDefined()
+  expect((await $.tool.call({ tool: TOOL, events: ['@tick'] })).deny).toBeDefined()
+  expect(named(world, BIN, 'close').length).toBe(0)
+  expect(named(world, BIN, 'send').length).toBe(0)
+})
+
+test('only a final @close can request closure and hooks cannot be encoded in JSON', async ($, on) => {
+  const world = fakeHost(on)
+  await $.tool.call({ tool: TOOL, events: ['@set-phases a,b'] })
+  for (const event of ['{"type":"close"}', '@bar main @close', '{"type":"on\\u005fcomplete","command":"true"}']) {
+    expect((await $.tool.call({ tool: TOOL, events: [event] })).deny).toBeDefined()
+  }
+  expect(named(world, BIN, 'send').length).toBe(0)
+  expect(named(world, BIN, 'close').length).toBe(0)
+})
+
+test('legacy set_phases opens via the supported JSON reset event', async ($, on) => {
+  const world = fakeHost(on)
+  const event = '{"type":"set_phases","phases":["a",{"name":"b","subphases":["x"]}]}'
+  const result = await $.tool.call({ tool: TOOL, events: [event] })
+  expect(result.deny).toBeUndefined()
+  expect(named(world, BIN, 'tmux-start')[0]?.[3]).toBe('a,b')
+  expect(named(world, BIN, 'send')[0]?.at(-1)).toBe(event.replace('set_phases', 'reset'))
 })

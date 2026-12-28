@@ -102,3 +102,31 @@ func TestLiveFormatResizeAndRollback(t *testing.T) {
 		t.Fatalf("resize calls %v", heights)
 	}
 }
+
+func TestAppearanceAndWorkerUpdates(t *testing.T) {
+	m := NewModel(config.Config{Format: "%{bar}", Total: 92, DetailFormats: []string{"detail"}}, progress.State{})
+	requireOrder(t, &m, "main\ndetail\nmove 10/85", `{"type":"add_bar","bar":"job","label":"move","value":10,"total":85,"format":"%{label} %{value}/%{total}","detail_format":[]}`)
+	requireOrder(t, &m, "main\ndetail\njob", "@bar job @reset-format first")
+	requireOrder(t, &m, "main\ndetail\njob\ndetail", "@bar job @reset-format details")
+	if err := barBatch(t, &m, `@appearance {"ascii":true}`, `@bar job @appearance {"ascii":false,"width":20}`); err != nil {
+		t.Fatal(err)
+	}
+	if !m.barConfig(m.bars[0]).ASCII || m.barConfig(m.bars[1]).ASCII || m.barConfig(m.bars[1]).Width != 20 {
+		t.Fatal("per-bar styling failed")
+	}
+	if err := barBatch(t, &m, "@bar job @tick", `@appearance {"style":"bad"}`); err == nil || m.bars[1].state.Value != 10 {
+		t.Fatal("bad appearance affected progress")
+	}
+}
+func TestGenerationAndCompletionOwner(t *testing.T) {
+	m := orderModel()
+	if err := barBatch(t, &m, "@complete-on zulu", "@bar zulu @reset", `{"type":"update","bar":"zulu","value":10,"if_generation":1}`); err == nil || m.cfg.CompleteOn != "" || m.bars[0].started != 1 {
+		t.Fatal("stale update applied before validation")
+	}
+	if err := barBatch(t, &m, "@complete-on zulu", "@bar zulu @reset"); err != nil || m.cfg.CompleteOn != "zulu" {
+		t.Fatalf("owner update failed: %v", err)
+	}
+	if err := barBatch(t, &m, "@remove-bar zulu"); err == nil {
+		t.Fatal("removed owner")
+	}
+}

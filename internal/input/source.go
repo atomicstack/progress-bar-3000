@@ -61,13 +61,16 @@ func (s *readerSource) Close() error {
 	return nil
 }
 
+const maxSocketReaders = 32
+
 type unixSocketSource struct {
-	path       string
-	listener   *net.UnixListener // immutable after construction; Close may race with AcceptUnix
-	mu         sync.Mutex
-	activeConn *net.UnixConn
-	closeOnce  sync.Once
-	closeErr   error
+	path        string
+	listener    *net.UnixListener // immutable after construction; Close may race with AcceptUnix
+	mu          sync.Mutex
+	active      map[*net.UnixConn]struct{} // nil once closed
+	stopReaders context.CancelFunc
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 func NewUnixSocketSource(path string) (Source, error) {
@@ -93,11 +96,15 @@ func NewUnixSocketSource(path string) (Source, error) {
 	return &unixSocketSource{
 		path:     path,
 		listener: listener,
+		active:   make(map[*net.UnixConn]struct{}),
 	}, nil
 }
 
 func (s *unixSocketSource) Run(ctx context.Context, emit func(string) error) error {
 	return s.RunRequests(ctx, func(request Request) error {
+		if request.Status {
+			return fmt.Errorf("status is unavailable for this source")
+		}
 		for _, line := range request.Lines {
 			if err := emit(line); err != nil {
 				return err
@@ -111,17 +118,19 @@ func (s *unixSocketSource) Run(ctx context.Context, emit func(string) error) err
 }
 
 func (s *unixSocketSource) RunRequests(ctx context.Context, emit func(Request) error) error {
-	stop := make(chan struct{})
-	defer close(stop)
-	defer func() { _ = s.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = s.Close() })
+	defer stop()
 
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = s.Close()
-		case <-stop:
-		}
-	}()
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.mu.Lock()
+	s.stopReaders = cancel
+	s.mu.Unlock()
+
+	var readers sync.WaitGroup
+	defer readers.Wait()
+	defer func() { _ = s.Close() }()
+	handler := socketHandler{emit: emit}
 
 	for {
 		conn, err := s.listener.AcceptUnix()
@@ -135,78 +144,47 @@ func (s *unixSocketSource) RunRequests(ctx context.Context, emit func(Request) e
 			return err
 		}
 
-		s.setActiveConn(conn)
-		if err := ctx.Err(); err != nil {
-			s.clearActiveConn(conn)
-			return err
+		s.mu.Lock()
+		if s.active == nil || len(s.active) >= maxSocketReaders {
+			s.mu.Unlock()
+			_ = writeAcknowledgement(conn, 0, fmt.Errorf("renderer is busy, too many active readers"))
+			_ = conn.Close()
+			continue
 		}
-		scanner := bufio.NewScanner(conn)
-		scanner.Buffer(make([]byte, 4096), MaxRequestBytes+1)
-		for scanner.Scan() {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			lines, framed, parseErr := decodeSendRequest(scanner.Text())
-			if framed {
-				reply := func(err error) error {
-					return writeAcknowledgement(conn, len(lines), err)
-				}
-				if parseErr != nil {
-					_ = reply(parseErr)
-				} else if err := emit(Request{Lines: lines, Reply: reply}); err != nil {
-					_ = reply(err)
-				}
-				// one framed batch per connection; malformed batches do not kill the renderer.
-				break
-			}
-			if err := emit(Request{Lines: []string{scanner.Text()}}); err != nil {
-				return err
-			}
-		}
-		if err := scanner.Err(); err != nil && !isClosedNetworkError(err) {
-			_ = writeAcknowledgement(conn, 0, fmt.Errorf("read socket request (limit %d bytes): %w", MaxRequestBytes, err))
-		}
-		s.clearActiveConn(conn)
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+		s.active[conn] = struct{}{}
+		s.mu.Unlock()
+
+		readers.Go(func() {
+			defer func() {
+				s.mu.Lock()
+				delete(s.active, conn)
+				s.mu.Unlock()
+				_ = conn.Close()
+			}()
+			handler.read(readCtx, conn)
+		})
 	}
 }
 
 func (s *unixSocketSource) Close() error {
 	s.closeOnce.Do(func() {
 		s.mu.Lock()
-		conn := s.activeConn
-		s.activeConn = nil
-		listener := s.listener
+		if s.stopReaders != nil {
+			// Closing a connection alone does not discard buffered lines.
+			s.stopReaders()
+		}
+		active := s.active
+		s.active = nil
 		s.mu.Unlock()
-
-		if conn != nil {
+		for conn := range active {
 			_ = conn.Close()
 		}
-		if listener != nil {
-			s.closeErr = listener.Close()
-		}
+		s.closeErr = s.listener.Close()
 		if removeErr := os.Remove(s.path); removeErr != nil && !os.IsNotExist(removeErr) && s.closeErr == nil {
 			s.closeErr = removeErr
 		}
 	})
 	return s.closeErr
-}
-
-func (s *unixSocketSource) setActiveConn(conn *net.UnixConn) {
-	s.mu.Lock()
-	s.activeConn = conn
-	s.mu.Unlock()
-}
-
-func (s *unixSocketSource) clearActiveConn(conn *net.UnixConn) {
-	s.mu.Lock()
-	if s.activeConn == conn {
-		s.activeConn = nil
-	}
-	s.mu.Unlock()
-	_ = conn.Close()
 }
 
 func isClosedNetworkError(err error) bool {

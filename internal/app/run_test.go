@@ -29,8 +29,8 @@ func TestBootstrapStateUsesPhaseFileAndCurrentValue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bootstrapState() error = %v", err)
 	}
-	if state.Total != 3 {
-		t.Fatalf("Total = %d, want 3", state.Total)
+	if state.EffectiveTotal() != 3 {
+		t.Fatalf("effective total = %d, want 3", state.EffectiveTotal())
 	}
 	if state.Value != 2 {
 		t.Fatalf("Value = %v, want 2", state.Value)
@@ -45,7 +45,7 @@ func TestNewSourceReturnsReaderSourceByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newSource() error = %v", err)
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 
 	if err := source.Run(context.Background(), func(line string) error {
 		if line != "@tick" {
@@ -172,5 +172,39 @@ func TestTeaProfileMatchesResolvedColorMode(t *testing.T) {
 		if got := teaProfile(tc.mode); got != tc.want {
 			t.Fatalf("teaProfile(%q) = %v, want %v", tc.mode, got, tc.want)
 		}
+	}
+}
+
+func TestDerivedPhaseFileTotalFollowsPlan(t *testing.T) {
+	for _, total := range []int{0, 92} {
+		s, err := bootstrapState(config.Config{Total: total, PhaseFile: "../../testdata/phase-files/phases.txt"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Apply(input.Event{Kind: input.KindReset, Phases: []string{"a", "b", "c", "d"}}, time.Now())
+		if got, want := s.EffectiveTotal(), max(4, total); got != want {
+			t.Errorf("after replacement, total = %v, want %v", got, want)
+		}
+	}
+}
+func TestFirstPhaseExplicitAtStartup(t *testing.T) {
+	c := config.Config{Phase: "build", Current: 3, PhaseFile: "../../testdata/phase-files/phases.txt"}
+	s, err := bootstrapState(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := NewModel(c, s).bars[0].state.CurrentPhase(); got != "build" {
+		t.Fatalf("explicit phase replaced with %q", got)
+	}
+}
+
+func TestRedirectedJSONOutput(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	cfg := config.Config{Output: "json", Total: 2, ToStderr: true}
+	if err := Run(cfg, strings.NewReader("a\nb\n"), &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.Len() > 0 || !strings.Contains(stderr.String(), `"value":2`) || strings.Contains(stderr.String(), "\x1b") {
+		t.Fatalf("out=%q err=%q", stdout.String(), stderr.String())
 	}
 }

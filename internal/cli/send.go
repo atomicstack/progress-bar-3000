@@ -15,6 +15,7 @@ import (
 
 func newSendCommand() *cobra.Command {
 	var path string
+	var requestID string
 	var bar string
 	var index int
 	var jsonOnly bool
@@ -70,10 +71,14 @@ func newSendCommand() *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
+			if cmd.Flags().Changed("request-id") {
+				return input.SendWithID(ctx, path, lines, requestID)
+			}
 			return input.Send(ctx, path, lines)
 		},
 	}
 	cmd.Flags().StringVar(&path, "socket-path", "", "renderer unix socket path")
+	cmd.Flags().StringVar(&requestID, "request-id", "", "deduplicate retries of this batch on the same renderer (up to 128 bytes)")
 	cmd.Flags().StringVar(&bar, "bar", "", "target one named bar for every event in this batch")
 	cmd.Flags().IntVar(&index, "bar-index", 0, "target a bar by current zero-based display index")
 	cmd.MarkFlagsMutuallyExclusive("bar", "bar-index")

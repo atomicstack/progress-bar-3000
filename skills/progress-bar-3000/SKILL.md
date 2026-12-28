@@ -25,7 +25,7 @@ success prints one json object with the **actual** `pane`, `socket`, `pid`, and 
 progress-bar-3000 send --socket-path /tmp/pb-123456/p.sock '@value 1' '@phase-name test'
 ```
 
-substitute your actual returned path; the example path is illustrative. emit this update only after the build succeeds. after tests pass, send value `2` and phase `review`; after review and all declared work succeed, send value `3`. the final update is acknowledged before the automatic cleanup hook runs.
+substitute your actual returned path; the example path is illustrative. emit this update only after the build succeeds. after tests pass, send value `2` and phase `review`; after review and all declared work succeed, send value `3`. the final update is acknowledged before the renderer closes its own pane.
 
 to retain handles across independent shell calls, redirect startup output to a unique task-owned json file in your existing scratch directory. that file may have a long path; the socket itself remains in a short private directory. later, one line can extract its socket:
 
@@ -48,7 +48,7 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 | `--tint-animation` | `cycle` | smooth colour cycling |
 | `--format` | `'%p %{percent}'` | bar and percent only |
 | `--detail-format` | `'%{phases}'` | exactly one detail row; initialize with `@set-phases` first |
-| `--on-complete` | set through the socket | bootstrap registers cleanup against its returned pane id |
+| `--on-complete` | unset | user hooks are independent of tmux cleanup |
 
 | helper flag | default | purpose |
 |---|---|---|
@@ -58,7 +58,7 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 | `tmux-start --complete-on NAME` | all bars | select the bar that triggers cleanup |
 | `tmux-start --detail-format TEMPLATE` | `%{phases}` | repeat for additional rows, empty for compact mode |
 | `send --bar NAME` / `send --bar-index N` | unset | select a bar for the entire batch |
-| `tmux-start --phases a,b,c` | required without `--bar` | comma-separated, nonempty names |
+| `tmux-start --phases a,b,c` | optional with `--bar`, `--phase-file` or a file declaring workers | comma-separated, nonempty names |
 | `tmux-start --total N` | phase count | positive work total |
 | `tmux-start --width full` | `full` | full, automatic `0`, or positive columns |
 | `tmux-start --format TEMPLATE` | `%p %{percent}` | nonempty single-line first row, e.g. `%p %{percent:2:7}`. the default second row is `%{phases}`. |
@@ -73,11 +73,44 @@ progress-bar-3000 send --socket-path "$(jq -r '.socket' /your/task/progress.json
 ## mandatory agent rules
 
 1. advance only on completed work and change phase at transitions, including tests and review. during long phases, use meaningful fractional steps or visible subphases. never manufacture progress on a timer. explain genuine waits. 100% means the declared task or batch really finished.
-2. use `tmux-start` when the plan is known. for a single bar it sends `@set-phases` before any other event, sets total/value, selects the first phase, registers cleanup, and verifies the initial two-row frame. `@set-phases` resets progress; do not resend it at each milestone.
-3. require `send` to exit zero. zero confirms the renderer applied every event in the batch. missing/refused sockets, rejected events, and missing/invalid acknowledgements exit nonzero. after a timeout or lost reply, events may already have applied: do not blindly retry `@tick` or other non-idempotent batches. inspect the saved pane before deciding how to recover.
+2. use `tmux-start` when the plan is known. for a single bar it sends `@set-phases` before any other event, sets total/value, selects the first phase, enables automatic closure and verifies the initial frame. `@set-phases` resets progress; do not resend it at each milestone.
+3. require `send` to exit zero. zero confirms the renderer applied every event in the batch. missing/refused sockets, rejected events, and missing/invalid acknowledgements exit nonzero. after a timeout or lost reply, events may already have applied: do not blindly retry `@tick` or other non-idempotent batches. query the saved socket with `status` before deciding how to recover.
 4. a successful acknowledgement confirms state application, not a rendered pixel or successful cleanup command. bootstrap checks the initial frame; capture the exact saved pane when diagnosing display problems, rather than after every successful update. after final completion, verify the saved pane is absent. do not create extra panes to repair a stalled one.
 5. by default use one bar plus one phase row, two rows high per bar. use full width in the parent pane's viewport and show phase information only once. when a plan genuinely cannot be known, manually start with `--detail=phase` instead of `--detail-format '%{phases}'`; this displays a name but does not create a plan.
-6. clean up every pane you create. bootstrap does so on successful completion and rolls back failed startup. if task work fails below 100%, remove only the recorded owned pane and its private socket directory; never fake completion to trigger cleanup. verify ownership using the saved handles, never kill processes by name.
+6. clean up every pane you create. bootstrap does so on successful completion and rolls back failed startup. if task work fails below 100%, verify the recorded handles and use `close --socket-path` on that owned renderer; never fake completion to trigger cleanup. verify ownership using the saved handles, never kill processes by name.
+
+## reusable workers and diagnostics
+
+the following commands require the worker controls in this source checkout. when using an older release, use its matching skill and binary. `tmux-start --config FILE` accepts the same JSON as the direct renderer. start with [the example](../../testdata/workers.json), editing the counts, dates and names to match the real job. file-level `defaults` apply to current and future workers. use `phase_mode: "manual"` when the number of items differs from the phase count. `step` follows whole values by default.
+
+```sh
+progress-bar-3000 check --config workers.json
+progress-bar-3000 preview --config workers.json --columns 80
+progress-bar-3000 tmux-start --config workers.json --width full --max-rows 8
+```
+
+`check` and `preview` can read events from stdin. neither runs hooks. for direct non-interactive use, `--output plain` and `--output json` report final state at EOF. `--stderr` redirects progress output. `--input-mode literal` counts all stdin lines including those beginning with `@` or `{`. `--strict` catches misplaced JSON fields and unknown tokens.
+
+use `status` with the recorded socket. verify the returned renderer PID against the saved PID before manual closure. an ambiguous error is not proof of completion. a snapshot includes hidden bars, generation, pin, display index, owner, timers, totals, metadata and effective templates.
+
+```sh
+progress-bar-3000 status --socket-path "$sock" --json
+progress-bar-3000 status --socket-path "$sock" --bar worker
+```
+
+capture the generation when assigning the job. for example, if it is `3` and eleven moves are complete, the following update changes the counters and selection in one request.
+
+```sh
+progress-bar-3000 send --socket-path "$sock" --request-id game57-move11 \
+  '{"type":"update","bar":"worker","if_generation":3,"value":11,"total":85,"phase":"play","phase_mode":"manual","label":"move"}'
+```
+
+- a reset or re-creation changes the generation. stale updates reject the entire batch. use a new request ID per operation. retry identical lines and selectors with the original ID only within the same renderer’s last 1,024 identified batches. after eviction or restart reconcile absolute values.
+- `update` and `add_bar` accept worker settings such as `value`, `total`, `unit`, `phases`, `phase`, `subphase`, `label`, `meta`, `format`, `detail_format` and `appearance`. `update` edits a plan without resetting. `@set-phases` still resets the job. delete one metadata key with `"meta":{"host":null}`. use `@set-total 0` to follow the current phase count.
+- use `@pause` and `@resume` to stop and restart active time. `@fail` and `@cancel` preserve unsuccessful outcomes. `@finish` records actual success even when the total is unknown. `@complete-on NAME` switches the owner and a bare `@complete-on` restores all-bars completion.
+- `--indeterminate` shows activity with no known total. `--reduced-motion` disables animation. `--hide-empty` drops empty details. `--stale-after 30s` expires old estimates. visible pins have priority when rows run out. `--linger 2s` allows time to read successful results.
+- `@reset-format first` and `@reset-format details` clear one override. `@appearance {"ascii":true,"width":"full"}` replaces shared or targeted overrides. an empty object restores inheritance.
+- useful fields include `%{remaining:1}`, `%{status}`, `%{unit}`, `%{idle}`, `%{eta:short}`, `%{timer:clock}`, `%{rate:bytes}`, `%12{label:right}` and `%{bar:run:value}`. `%{sum:value}` and `%{sum:total}` include workers of the same unit. `%{count:failed}` counts failed workers across the pane.
 
 ## named bars in one pane
 
@@ -248,9 +281,9 @@ rendering order is fixed: cycle, interference, pulse, shimmer, edge glow, milest
 
 ## completion and cleanup
 
-bootstrap's default hook removes its socket file, removes its private directory, then invokes `tmux -S <verified-server-socket> kill-pane -t` with the exact returned pane id. with `--auto-close=false`, cleanup is the caller's responsibility. if you replace the hook to add other cleanup, retain these actions and put pane removal last: removing the pane may terminate its subprocesses.
+automatic closure is independent of the user hook. after the successful final batch, the renderer acknowledges, exits and removes its socket. if work stops early or you disabled automatic closure, verify the saved server and renderer identities, then run `progress-bar-3000 close --socket-path "$sock"`. confirm the recorded pane is gone. with older versions that lack `close`, verify the saved pane PID and server against the original handles and remove only those owned resources. keep using `tmux -S "$tmux_socket"` for all manual tmux operations.
 
-retain the verified server socket alongside the returned pane handles for every manual cleanup or verification command; use `tmux -S "$tmux_socket" ...`. prefer the generated hook, which quotes and pins the exact socket. `--on-complete 'command'` configures a hook at renderer startup; json uses `{"type":"on_complete","command":"..."}`.
+`--on-complete 'command'` configures a user hook at renderer startup. JSON uses `{"type":"on_complete","command":"..."}`. never install commands received from untrusted input.
 
 hooks fire once when the actual value is at least a positive effective total, independent of rounding and animation. setting a hook after completion fires it immediately if none has fired. resets, including `@set-phases`, retain and re-arm the hook. replacing an already-fired hook does not re-arm it. a legacy single-bar batch containing completion, reset and completion can queue multiple invocations; hooks start in event order after acknowledgement.
 

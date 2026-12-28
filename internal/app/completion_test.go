@@ -119,3 +119,27 @@ func TestCompletionHooksExecuteSeriallyAndReportFailure(t *testing.T) {
 		t.Fatalf("serialized hook output = %q", got)
 	}
 }
+
+func TestNativeCloseUsesFinalState(t *testing.T) {
+	m := NewModel(config.Config{AutoClose: true}, progress.State{Total: 1})
+	n, cmd := m.Update(batchMsg{Events: []input.Event{{Kind: input.KindValue, Value: 1}, {Kind: input.KindReset}}})
+	if cmd != nil {
+		t.Fatal("temporary completion closed renderer")
+	}
+	m = n.(Model)
+	if _, cmd = m.Update(batchMsg{Events: []input.Event{{Kind: input.KindOnComplete}, {Kind: input.KindTick}}}); cmd == nil {
+		t.Fatal("clearing hook disabled auto-close")
+	}
+}
+
+func TestNewGenerationGetsFullLinger(t *testing.T) {
+	m := NewModel(config.Config{AutoClose: true, Linger: time.Millisecond}, progress.State{Total: 1})
+	n, timer := m.Update(batchMsg{Events: []input.Event{{Kind: input.KindTick}}})
+	n, next := n.Update(batchMsg{Events: []input.Event{{Kind: input.KindReset}, {Kind: input.KindTick}}})
+	if next == nil {
+		t.Fatal("missing deadline for replacement job")
+	}
+	if _, quit := n.Update(timer()); quit != nil {
+		t.Fatal("previous job's deadline dismissed the new result")
+	}
+}

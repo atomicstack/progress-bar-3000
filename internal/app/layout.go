@@ -9,6 +9,7 @@ import (
 // Templates are immutable. Nil means inherit that part of the layout,
 // while a non-nil empty detail list explicitly hides the template rows.
 type rowLayout struct {
+	look    *appearance
 	first   *fmtx.Template
 	details []fmtx.Template
 }
@@ -30,7 +31,14 @@ func (l *rowLayout) apply(e input.Event) {
 	case input.KindDetailFormat:
 		l.details = e.Templates
 	case input.KindResetFormat:
-		*l = rowLayout{}
+		switch e.ResetPart {
+		case "first":
+			l.first = nil
+		case "details":
+			l.details = nil
+		default:
+			l.first, l.details = nil, nil
+		}
 	}
 }
 
@@ -60,7 +68,7 @@ func (d *display) enableNames(cfg config.Config, keyedRows int) {
 		return
 	}
 	d.named = true
-	if len(cfg.Bars) == 0 && (cfg.Format == "%p %{percent}" || cfg.Format == "%p %{percent} %{phase}") {
+	if !cfg.ExplicitFormat && len(cfg.Bars) == 0 && (cfg.Format == "%p %{percent}" || cfg.Format == "%p %{percent} %{phase}") {
 		t, _ := fmtx.Parse(config.NamedFormat)
 		d.startup.first = &t
 	}

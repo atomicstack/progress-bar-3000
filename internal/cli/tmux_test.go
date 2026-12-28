@@ -87,8 +87,8 @@ func TestTmuxStartPinsEveryCommandToEnvironmentSocket(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(f.events[len(f.events)-1], "tmux -S "+shellQuote(socket)+" kill-pane") {
-		t.Fatalf("completion hook did not retain server socket: %s", f.events[len(f.events)-1])
+	if len(f.events) == 0 || strings.Contains(strings.Join(f.events, " "), "kill-pane") {
+		t.Fatal("cleanup should exit the renderer directly")
 	}
 }
 
@@ -172,25 +172,20 @@ func TestTmuxStartBootstrap(t *testing.T) {
 		t.Fatalf("private directory: %v %v", info, err)
 	}
 	want := []string{"@set-phases build,verify", "@set-total 9", "@value 0", "@phase-name build"}
-	if len(f.events) != 5 || !reflect.DeepEqual(f.events[:4], want) {
+	if len(f.events) != 4 || !reflect.DeepEqual(f.events[:4], want) {
 		t.Fatalf("events = %#v", f.events)
-	}
-	for _, token := range []string{"rm -f", "rmdir", "kill-pane", "'%42'", shellQuote(got.Socket)} {
-		if !strings.Contains(f.events[4], token) {
-			t.Errorf("hook missing %q: %s", token, f.events[4])
-		}
 	}
 	split := f.command("split-window")
 	if !reflect.DeepEqual(split[:9], []string{"split-window", "-d", "-v", "-l", "2", "-t", "%11", "-P", "-F"}) {
 		t.Fatalf("split args = %#v", split)
 	}
 	renderer := split[len(split)-1]
-	for _, token := range []string{"exec '/opt/test bin/pb'", "'--width' 'full'", "'--detail-format' '%{phases}'", "'--format' '%p %{percent}'"} {
+	for _, token := range []string{"--tmux-auto-close", "exec '/opt/test bin/pb'", "'--width' 'full'", "'--detail-format' '%{phases}'", "'--format' '%p %{percent}'"} {
 		if !strings.Contains(renderer, token) {
 			t.Errorf("renderer missing %q: %s", token, renderer)
 		}
 	}
-	if f.command("set-option") != nil {
+	if slices.Contains(f.command("set-option"), "pane-border-format") {
 		t.Fatalf("border format changed without --clear-border-format: %#v", f.command("set-option"))
 	}
 	if f.command("kill-pane") != nil {
@@ -342,7 +337,7 @@ func TestTmuxStartShellOutputAndNoAutoClose(t *testing.T) {
 			t.Errorf("output missing %q: %s", line, output.String())
 		}
 	}
-	if f.events[1] != "@set-total 2" {
+	if f.events[1] != "@set-total 0" {
 		t.Fatalf("default total = %s", f.events[1])
 	}
 }
@@ -503,5 +498,31 @@ func TestTmuxStartRecoversPaneWhenSplitReplyIsLost(t *testing.T) {
 				t.Fatalf("private socket directory leaked: %v", err)
 			}
 		})
+	}
+}
+
+func TestTmuxPreservesImplicitTotal(t *testing.T) {
+	f := newFakeTmux(t)
+	cmd := newTmuxStartCommandWith(f.dependencies())
+	cmd.SetOut(io.Discard)
+	cmd.SetArgs([]string{"--phases", "build,verify"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(f.events, "@set-total 2") {
+		t.Fatal("a derived total was frozen at startup")
+	}
+}
+
+func TestTmuxOwnedPaneExitsWithRenderer(t *testing.T) {
+	f := newFakeTmux(t)
+	cmd := newTmuxStartCommandWith(f.dependencies())
+	cmd.SetOut(io.Discard)
+	cmd.SetArgs([]string{"--phases", "build,verify"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.command("set-option"), []string{"set-option", "-p", "-t", "%42", "remain-on-exit", "off"}) {
+		t.Fatal("owned pane may persist after renderer exits")
 	}
 }

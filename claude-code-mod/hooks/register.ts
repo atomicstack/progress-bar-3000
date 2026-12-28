@@ -2,9 +2,8 @@
 // draws nothing inside claude code: the renderer animates in its pane, so the
 // prompt's ui thread does no work per frame.
 //
-// the first batch starts the pane with `tmux-start` (which also registers the
-// renderer's own cleanup hook for completion); every batch after goes over the
-// socket with `send`, which exits zero only once the renderer applied it all.
+// tmux-start validates the server and owns cleanup. later calls verify the
+// renderer on its private socket before sending a batch or requesting close.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
@@ -30,6 +29,8 @@ events (one string each):
 - "@phase-name NAME" / "@phase INDEX" selects a phase (zero-based index).
 - "@set-subphases x,y" / "@subphase-name x" / "@subphase INDEX" manage the current phase's children.
 - "@label TEXT", "@meta key=value", "@reset".
+- "@add-bar worker=load,play" adds a worker. target "@bar worker @pause", "@bar worker @resume", "@bar worker @finish", "@bar worker @fail" or "@bar worker @cancel". "@complete-on main" makes the opening bar control cleanup. bare "@complete-on" restores all bars.
+- JSON updates may combine fields, e.g. {"type":"update","bar":"worker","value":2,"total":5,"phase":"play"}.
 - "@close" (last in its batch) closes the pane without completing (use when the task fails or is abandoned).
 - json objects are accepted too, e.g. {"type":"value","value":2,"phase":"build","subphase":"link"}; a first call may open with {"type":"reset","total":4,"phases":["fetch",{"name":"build","subphases":["compile","link"]}]}.
 
@@ -42,6 +43,7 @@ type Runtime = {
   format: string
   barSort: string
   pinMain: string
+  completeOn: string
   // one batch at a time: two parallel calls must not both open a pane.
   busy: Promise<void> | null
 }
@@ -71,7 +73,7 @@ function openingPlan(first: string): { phases: string; forward: boolean } | null
     return null
   }
   const { type, phases } = (event ?? {}) as { type?: unknown; phases?: unknown }
-  if ((type !== 'reset' && type !== 'set_phases') || !Array.isArray(phases) || phases.length === 0) {
+  if (type !== 'reset' || !Array.isArray(phases) || phases.length === 0) {
     return null
   }
   const names = phases.map(phase => (typeof phase === 'string' ? phase : (phase as { name?: unknown } | null)?.name))
@@ -82,14 +84,29 @@ function openingPlan(first: string): { phases: string; forward: boolean } | null
   return { phases: names.join(','), forward: true }
 }
 
-// replacing the renderer's completion hook would orphan its pane, and a
-// socket producer's hook runs arbitrary shell, so neither form is accepted.
-function isHookEvent(line: string): boolean {
-  const trimmed = line.trim()
-  if (/^@on-complete\b/.test(trimmed)) {
-    return true
+// Reserve hooks and closure for the mod. Inspect decoded JSON too, including
+// escaped keys or values and events with an explicit target prefix.
+function checkedEvent(line: string): string {
+  const body = line.replace(/^@bar(?:-index)?\s+\S+\s+/, '')
+  let event: Record<string, unknown> | undefined
+  if (body.startsWith('{')) {
+    try {
+      event = JSON.parse(body) as Record<string, unknown>
+    } catch {
+      throw new Error('invalid JSON event')
+    }
   }
-  return trimmed.startsWith('{') && /"type"\s*:\s*"on_complete"/.test(trimmed)
+  if (/^@on-complete\b/.test(body) || event?.type === 'on_complete') {
+    throw new Error('completion hooks are unavailable in the mod')
+  }
+  if ((line !== '@close' && /^@close\b/.test(body)) || event?.type === 'close') {
+    throw new Error('use @close as the last event to close the owned pane')
+  }
+  if (event?.type === 'set_phases') {
+    // Older mod clients used this spelling. The renderer accepts reset.
+    return line.slice(0, line.length - body.length) + JSON.stringify({ ...event, type: 'reset' })
+  }
+  return line
 }
 
 function parse(lines: readonly string[], open: boolean): Batch {
@@ -99,10 +116,7 @@ function parse(lines: readonly string[], open: boolean): Batch {
   if (lines.length > MAX_EVENTS) {
     throw new Error(`at most ${MAX_EVENTS} events per batch`)
   }
-  const events = lines.map(line => line.trim()).filter(line => line !== '')
-  if (events.some(isHookEvent)) {
-    throw new Error('completion hooks belong to the mod: it closes the pane itself')
-  }
+  const events = lines.map(line => line.trim()).filter(line => line !== '').map(checkedEvent)
   const closeAt = events.indexOf('@close')
   if (closeAt !== -1 && closeAt !== events.length - 1) {
     throw new Error('@close must be the last event of its batch')
@@ -162,26 +176,37 @@ function failure(what: string, result: { exitCode: number; stdout: string; stder
   return new Error(`${what} failed: ${detail}`)
 }
 
-// the pane is ours only while it still runs the renderer we started: tmux
-// reuses nothing within a server, but the pid check also rules out a server
-// restarted since.
-async function isAlive($: EngineInterface, pane: OwnedPane): Promise<boolean> {
-  const result = await $.process.run(['tmux', 'display-message', '-p', '-t', pane.pane, '#{pane_pid}'])
-  return result.exitCode === 0 && result.stdout.trim() === String(pane.pid)
+// An absent socket means automatic cleanup already ran. A timeout, bad
+// response or different process is ambiguous. Retain the handles on failure
+// so another call cannot accidentally open a second pane.
+function missingSocket(stderr: string): boolean {
+  return /^renderer socket does not exist(?::|$)/.test(stderr.trim())
 }
 
-// the owned pane, or null once it has closed (on completion, its own hook
-// removed it): the stale handles are forgotten then.
-async function livePane($: EngineInterface): Promise<OwnedPane | null> {
+async function livePane($: EngineInterface, rt: Runtime): Promise<{ pane: OwnedPane; bin: string } | null> {
   const pane = await read($, owned)
   if (pane === null) {
     return null
   }
-  if (await isAlive($, pane)) {
-    return pane
+  const bin = await binaryPath($, rt)
+  const result = await $.process.run([bin, 'status', '--socket-path', pane.socket, '--json'], { timeoutMs: 10_000 })
+  if (result.exitCode !== 0) {
+    if (!missingSocket(result.stderr)) {
+      throw failure('status', result)
+    }
+    await update($, owned, () => null)
+    return null
   }
-  await update($, owned, () => null)
-  return null
+  let status: { pid?: number }
+  try {
+    status = JSON.parse(result.stdout) as { pid?: number }
+  } catch {
+    throw new Error('invalid renderer status')
+  }
+  if (status?.pid !== pane.pid) {
+    throw new Error('renderer PID does not match the owned pane')
+  }
+  return { pane, bin }
 }
 
 function parseHandles(stdout: string): OwnedPane {
@@ -206,7 +231,7 @@ async function requireTmux($: EngineInterface): Promise<void> {
 }
 
 async function openPane($: EngineInterface, bin: string, phases: string, rt: Runtime): Promise<OwnedPane> {
-  const args = [bin, 'tmux-start', '--phases', phases, '--width', 'full', '--output', 'json']
+  const args = [bin, 'tmux-start', '--phases', phases, '--width', 'full', '--output', 'json', '--clear-border-format']
   if (rt.format !== '') {
     args.push('--format', rt.format)
   }
@@ -219,34 +244,27 @@ async function openPane($: EngineInterface, bin: string, phases: string, rt: Run
     }
     args.push(`--pin-${rt.pinMain}`, 'main')
   }
+  if (rt.completeOn !== '') {
+    if (rt.completeOn !== 'main') {
+      throw new Error('completeOn must be main or empty. select a worker with @complete-on after adding it')
+    }
+    args.push('--complete-on', rt.completeOn)
+  }
   const started = await $.process.run(args, { timeoutMs: 15_000 })
   if (started.exitCode !== 0) {
     throw failure('tmux-start', started)
   }
   const pane = parseHandles(started.stdout)
   await update($, owned, () => pane)
-  // only this pane's border, not its neighbours'.
-  await $.process.run(['tmux', 'set-option', '-p', '-t', pane.pane, 'pane-border-format', ''])
   return pane
 }
 
-// tmux-start keeps the socket in a private directory of its own.
-function socketDirectory(socket: string): string | null {
-  const slash = socket.lastIndexOf('/')
-  const directory = slash > 0 ? socket.slice(0, slash) : ''
-  return /^\/tmp\/pb-[^/]+$/.test(directory) ? directory : null
-}
-
-async function closePane($: EngineInterface, pane: OwnedPane): Promise<void> {
-  if (await isAlive($, pane)) {
-    await $.process.run(['tmux', 'kill-pane', '-t', pane.pane])
+async function closePane($: EngineInterface, bin: string, pane: OwnedPane): Promise<void> {
+  const result = await $.process.run([bin, 'close', '--socket-path', pane.socket], { timeoutMs: 10_000 })
+  if (result.exitCode !== 0 && !missingSocket(result.stderr)) {
+    throw failure('close', result)
   }
-  await $.process.run(['rm', '-f', pane.socket])
-  const directory = socketDirectory(pane.socket)
-  if (directory !== null) {
-    await $.process.run(['rmdir', directory])
-  }
-  await update($, owned, value => (value !== null && value.pane === pane.pane && value.pid === pane.pid ? null : value))
+  await update($, owned, () => null)
 }
 
 async function send($: EngineInterface, bin: string, pane: OwnedPane, events: readonly string[]): Promise<void> {
@@ -262,7 +280,8 @@ async function send($: EngineInterface, bin: string, pane: OwnedPane, events: re
 async function apply($: EngineInterface, rt: Runtime, lines: readonly string[]): Promise<string> {
   const release = await lock(rt)
   try {
-    let pane = await livePane($)
+    const live = await livePane($, rt)
+    let pane = live?.pane ?? null
     const batch = parse(lines, pane === null)
     if (batch.close && pane === null) {
       return 'no bar is running'
@@ -270,7 +289,7 @@ async function apply($: EngineInterface, rt: Runtime, lines: readonly string[]):
     if (pane === null) {
       await requireTmux($)
     }
-    const bin = await binaryPath($, rt)
+    const bin = live?.bin ?? await binaryPath($, rt)
     let opened = false
     if (pane === null) {
       pane = await openPane($, bin, batch.phases!, rt)
@@ -278,7 +297,7 @@ async function apply($: EngineInterface, rt: Runtime, lines: readonly string[]):
     }
     await send($, bin, pane, batch.events)
     if (batch.close) {
-      await closePane($, pane)
+      await closePane($, bin, pane)
       return `closed pane ${pane.pane}`
     }
     // an opening @set-phases went through tmux-start rather than the socket.
@@ -289,18 +308,11 @@ async function apply($: EngineInterface, rt: Runtime, lines: readonly string[]):
   }
 }
 
-async function describe($: EngineInterface): Promise<string> {
-  const pane = await livePane($)
-  return pane === null ? 'no bar is running' : `bar running in pane ${pane.pane} (socket ${pane.socket})`
-}
-
-async function closeOwned($: EngineInterface, rt: Runtime): Promise<void> {
+async function describe($: EngineInterface, rt: Runtime): Promise<string> {
   const release = await lock(rt)
   try {
-    const pane = await read($, owned)
-    if (pane !== null) {
-      await closePane($, pane)
-    }
+    const live = await livePane($, rt)
+    return live === null ? 'no bar is running' : `bar running in pane ${live.pane.pane} (socket ${live.pane.socket})`
   } finally {
     release()
   }
@@ -312,6 +324,7 @@ export const register: Register = (on, options) => {
     format: typeof options.format === 'string' ? options.format : '',
     barSort: typeof options.barSort === 'string' ? options.barSort.trim() : '',
     pinMain: typeof options.pinMain === 'string' ? options.pinMain.trim() : '',
+    completeOn: typeof options.completeOn === 'string' ? options.completeOn.trim() : '',
     busy: null,
   }
 
@@ -344,7 +357,7 @@ export const register: Register = (on, options) => {
 
   // a pane left behind would outlive the work it reported on.
   on('session.end', async ($, e, next) => {
-    await closeOwned($, rt)
+    await apply($, rt, ['@close'])
     return next(e)
   })
 
@@ -367,11 +380,11 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: COMMAND }, async ($, e) => {
     const args = e.args.trim()
-    if (args === '') {
-      return { text: await describe($) }
-    }
-    const lines = args === 'close' ? ['@close'] : args.split(';').map(part => part.trim())
     try {
+      if (args === '') {
+        return { text: await describe($, rt) }
+      }
+      const lines = args === 'close' ? ['@close'] : args.split(';').map(part => part.trim())
       return { text: await apply($, rt, lines) }
     } catch (error) {
       return { text: (error as Error).message }

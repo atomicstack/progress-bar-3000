@@ -54,8 +54,8 @@ func TestWithEraseRowsKeepsTerminalFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
-	defer w.Close()
+	defer func() { _ = r.Close() }()
+	defer func() { _ = w.Close() }()
 
 	// Bubble Tea only reads the size and watches for resizes when its output
 	// still exposes the file descriptor.
